@@ -1,6 +1,7 @@
 "use strict";
 const VISION="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/";
 const OBJECT_MODELS=[
+  "/models/objects-lite0-0720bf24.tflite",
   "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite",
   "https://huggingface.co/litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0/resolve/2c3b3e2fc45b9fddf8ef8ad03a63ca874458add6/efficientdet_lite0_int8.tflite"
 ];
@@ -8,7 +9,7 @@ const MODEL_SHA="0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723b
 async function objectWeights(){
   for(const url of OBJECT_MODELS){
     try{
-      const response=await fetch(url,{credentials:"omit",signal:AbortSignal.timeout(14000)});
+      const response=await fetch(url,{credentials:"omit",signal:AbortSignal.timeout(url.startsWith("/")?18000:8500)});
       if(!response.ok)continue;
       const bytes=await response.arrayBuffer();
       if(bytes.byteLength!==4602795)continue;
