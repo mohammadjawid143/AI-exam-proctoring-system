@@ -1,7 +1,7 @@
-"""Hosted FastAPI entry point for the repository's synthetic review desk.
+"""Hosted FastAPI entry point for the synthetic desk and browser gaze preview.
 
 The browser cookie is disposable, untrusted simulation state, not authentication
-or an evidence record. Camera, audio, uploads and local report endpoints are omitted.
+or an evidence record. The API does not receive media. The separate live page processes video in the browser.
 """
 import csv
 import io
@@ -118,9 +118,18 @@ async def policy(request, call_next):
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=()"
+    live = request.url.path == "/live"
+    response.headers["Permissions-Policy"] = "camera=(self), microphone=()" if live else "camera=(), microphone=()"
     response.headers["Referrer-Policy"] = "no-referrer"
-    if request.url.path not in ("/docs", "/redoc"):
+    if live:
+        # The legacy MediaPipe WASM bindings generate adapter functions at runtime.
+        # Allow this only for the isolated, upload-free webcam document.
+        cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/"
+        response.headers["Content-Security-Policy"] = (
+            f"default-src 'none'; script-src 'self' 'unsafe-eval' {cdn}; "
+            f"style-src 'self'; connect-src {cdn}; media-src 'self' blob:; "
+            "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+    elif request.url.path not in ("/docs", "/redoc"):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
     return response
@@ -130,6 +139,11 @@ async def policy(request, call_next):
 @app.get("/dashboard", include_in_schema=False)
 def dashboard():
     return FileResponse(ROOT / "index.html")
+
+
+@app.get("/live", include_in_schema=False)
+def live_preview():
+    return FileResponse(ROOT / "live.html")
 
 
 @app.get("/api/health")

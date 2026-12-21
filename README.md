@@ -49,10 +49,16 @@ your computer's camera or microphone. To use the dashboard, start the downloaded
 
 The hosted build runs the dashboard and API on Python/FastAPI, including example
 sessions, event timelines and CSV/JSON downloads. It is not a static preview.
-It has a separate, deliberately synthetic-only entry point: no web camera,
-microphone, uploads, face recognition, or local participant data on the host.
-The browser cookie is short-lived simulation state, not a ledger or an identity.
-Use the unchanged local installation for real detectors.
+The session API is deliberately synthetic-only; it has no camera, audio, or
+media uploads. The browser cookie is short-lived simulation state, not an identity.
+
+The separate **Live webcam** page at `/live` runs a browser port of the MediaPipe
+gaze tracker on actual webcam frames. Start the camera, grant permission, look
+straight ahead for 50 calibrated frames, then try looking to one side. The page
+uses the pinned MediaPipe package from jsDelivr and does not send or retain
+frames or results. It does not implement the desktop pipeline's identity,
+liveness, object, audio, or reporting features. Use the local installation
+for those detectors.
 
 ```bash
 python scripts/build_vercel.py .vercel-stage

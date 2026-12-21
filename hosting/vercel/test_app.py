@@ -14,6 +14,21 @@ CONTROL = {"X-Proctor-Request": "1", "Origin": HOST}
 
 
 class HostedAppTest(unittest.TestCase):
+    def test_live_page_camera_is_document_scoped(self):
+        with TestClient(app, base_url=HOST) as browser:
+            home = browser.get("/")
+            self.assertIn('href="/live"', home.text)
+            self.assertEqual(home.headers["permissions-policy"], "camera=(), microphone=()")
+            live = browser.get("/live")
+            self.assertEqual(live.status_code, 200)
+            self.assertIn("Start camera", live.text)
+            self.assertEqual(live.headers["permissions-policy"], "camera=(self), microphone=()")
+            self.assertIn("default-src 'none'", live.headers["content-security-policy"])
+            self.assertIn("sha384-", live.text)
+            for path in ("/static/live.css", "/static/live.mjs", "/static/gaze.mjs"):
+                self.assertEqual(browser.get(path).status_code, 200)
+            self.assertEqual(browser.post("/live", headers=CONTROL, content=b"frame").status_code, 405)
+
     def test_real_backend_workflow_and_request_boundaries(self):
         with TestClient(app, base_url=HOST) as browser, patch("app.clock", return_value=1767225610) as now:
             self.assertEqual(browser.get("/api/health").json()["framework"], "FastAPI")

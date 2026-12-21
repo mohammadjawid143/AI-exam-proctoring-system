@@ -1,4 +1,4 @@
-"""Prepare a minimal Vercel artifact: no credentials, private data, or camera code."""
+"""Prepare a minimal Vercel artifact: no credentials, private data, or native camera code."""
 import json
 import sys
 from pathlib import Path
@@ -24,7 +24,10 @@ html = html.replace("CANDIDATE-01", "SAMPLE").replace("LOCAL HISTORY", "BROWSER 
 html = html.replace("Records stay on this computer. Preview frames are not archived.",
                     "Up to five anonymous demo sessions stay in this browser for up to one hour. No recording devices are used.")
 html = html.replace("Local research workstation", "Hosted FastAPI · Synthetic sessions only")
+html = html.replace('Synthetic only', 'Synthetic API · <a href="/live">Live webcam</a>', 1)
 (assets / "index.html").write_text(html, encoding="utf-8")
+for name in ("live.html", "live.css", "live.mjs", "gaze.mjs"):
+    copyfile(repo / "hosting" / "vercel" / "live" / name, assets / name)
 js = (src / "app.js").read_text(encoding="utf-8").replace("Local API online", "Hosted FastAPI online")
 js = js.replace("Local API unavailable", "Hosted FastAPI unavailable")
 (assets / "app.js").write_text(js, encoding="utf-8")
