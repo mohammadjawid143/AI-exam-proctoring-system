@@ -23,6 +23,9 @@ async function initialize(){
   const size=vision.SIZE;
   ctx=new OffscreenCanvas(size,size).getContext("2d",{willReadFrequently:true});
   tensor=new ort.Tensor("float32",new Float32Array(3*size*size),[1,3,size,size]);
+  // Session creation does not exercise the inference path. Warm it up using
+  // only a synthetic frame, before the UI can start monitoring.
+  await detect(ctx.canvas);
 }
 
 async function detect(frame){
@@ -36,7 +39,7 @@ async function detect(frame){
   try{
     if(rows.dims.length!==3 || rows.dims[2]!==6)throw Error("Unexpected YOLO output");
     return vision.parseYolo(rows.data,fit);
-  }finally{rows.dispose();}
+  }finally{for(const value of Object.values(output))value.dispose();}
 }
 
 self.onmessage=async({data:{id,type,frame}})=>{

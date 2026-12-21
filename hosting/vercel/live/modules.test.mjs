@@ -92,3 +92,18 @@ test("warnings and errors take priority without erasing a fresh identity match",
   const uncertain={...identity,state:"inconclusive"};
   assert.deepEqual(previewOutcome({identity:uncertain},times,100),{tone:"danger",identityMatched:false,identityFailure:"Face verification inconclusive"});
 });
+
+
+test("slow YOLO results are delayed evidence, never a current clear",async()=>{
+  const {objectTiming,previewOutcome,reportOutcome,Streak}=await import("./modules.mjs");
+  assert.deepEqual(objectTiming(11200,7300),{usable:true,delayed:true,maxGap:8300});
+  assert.equal(objectTiming(15001,500).usable,false);
+  assert.equal(objectTiming(1999).delayed,false);
+  const streak=new Streak();
+  assert.equal(streak.update("cell phone",100,450,2000),false);
+  assert.equal(streak.update("cell phone",7440,450,objectTiming(7000,7300).maxGap),true);
+  const objects={state:"delayed",observed:true};
+  assert.equal(previewOutcome({objects},{objects:9000},9100).tone,"neutral");
+  assert.equal(previewOutcome({objects},{objects:9000},9100,true).tone,"danger");
+  assert.equal(reportOutcome([objects],[]).measured,1);
+});

@@ -1,6 +1,6 @@
 import {prohibited,faceHint,objectAlertText} from "./vision.mjs";
 import {Gaze,CALIBRATION} from "./gaze.mjs";
-import {names,methods,reportOutcome,moduleIndicator,previewOutcome,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance} from "./modules.mjs";
+import {names,methods,reportOutcome,moduleIndicator,previewOutcome,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance,objectTiming} from "./modules.mjs";
 import {MESH,loadMesh,objectEngine,identityEngine,referenceBitmap} from "./engines.mjs";
 
 const el=id=>document.getElementById(id);
@@ -32,15 +32,15 @@ for(const id of ids){
 }
 let run=null,report=null;
 const selected=()=>ids.filter(id=>choice[id].checked);
-const stateLabels={off:"Not selected",waiting:"Waiting",starting:"Loading",calibrating:"Calibrating",active:"Measured",passed:"Completed",inconclusive:"Inconclusive",unavailable:"Unavailable",muted:"Input paused"};
+const stateLabels={off:"Not selected",waiting:"Waiting",starting:"Loading",calibrating:"Calibrating",active:"Measured",delayed:"Delayed sample",passed:"Completed",inconclusive:"Inconclusive",unavailable:"Unavailable",muted:"Input paused"};
 function updateSetup(){
   const wanted=selected(), locked=!!run;
   el("reference-row").hidden=!wanted.includes("identity");
   all.disabled=reference.disabled=consent.disabled=locked;
   for(const id of ids) choice[id].disabled=locked;
   start.disabled=locked || !wanted.length || !consent.checked || (wanted.includes("identity") && !reference.files.length);
-  stop.disabled=!locked;
-  reset.disabled=!run?.meshReady || !wanted.includes("gaze") || run.rows.gaze.state==="unavailable";
+  stop.disabled=!locked;stop.textContent=run?.pending?"Cancel setup":"Stop session";
+  reset.disabled=!!run?.pending || !run?.meshReady || !wanted.includes("gaze") || run.rows.gaze.state==="unavailable";
   if(!locked && !report)for(const id of ids)paint(id,wanted.includes(id)?{state:"waiting",detail:methods[id],samples:0}:null);
   if(!locked && wanted.includes("identity") && !reference.files.length)setupNote.textContent="Choose a reference photo to run face verification.";
   else if(!locked && (!report || setupNote.textContent.startsWith("Choose")))setupNote.textContent="";
@@ -72,11 +72,11 @@ function status(r,id,state,detail,{sample=false,observed=false,metrics,attention
   r.signalTimes[id]=performance.now();
   paint(id,row);syncPreview(r);
 }
-function record(r,module,kind,observation){
-  if(run!==r)return;
+function record(r,module,kind,observation,captured=performance.now()){
+  if(run!==r || r.pending)return;
   if(kind==="review")r.reviewCount++;
   if(report.events.length>=750){report.omitted++;return;}
-  const row={time:new Date().toISOString(),elapsed_s: +((performance.now()-r.startAt)/1000).toFixed(2),module,kind,observation};
+  const row={time:new Date(Date.now()-(performance.now()-captured)).toISOString(),elapsed_s: +((captured-r.startAt)/1000).toFixed(2),module,kind,observation};
   report.events.push(row);
   const entry=document.createElement("li"), time=document.createElement("time"), desc=document.createElement("span");
   time.dateTime=row.time; time.textContent=new Date(row.time).toLocaleTimeString();
@@ -90,6 +90,7 @@ function unavailable(r,id,reason){
   if(id==="objects")setObjectAlert(r);
   record(r,id,"coverage",reason);
   if(id==="gaze")guide.hidden=true;
+  if(r.pending)stopRun("Setup failed · "+names[id]+": "+reason);
 }
 const release=s=>s?.getTracks().forEach(t=>t.stop());
 function cutoff(p,ms,message,onLate=()=>{}){
@@ -99,12 +100,13 @@ function cutoff(p,ms,message,onLate=()=>{}){
     .finally(()=>clearTimeout(timer));
 }
 function closeAudio(r){
-  clearInterval(r.audioTimer);release(r.mic);
+  clearInterval(r.audioTimer);r.resolveAudioReady?.();release(r.mic);
   if(r.audioMeter){r.audioMeter.port.onmessage=null;r.audioMeter.disconnect();}
   r.audioContext?.close().catch(()=>{});
 }
 function stopRun(reason="Session ended"){
   const r=run;if(!r)return;
+  if(r.pending){finishSetup(r,reason);return;}
   for(const [id,row] of Object.entries(r.rows)){
     if(["calibrating","waiting","starting","muted"].includes(row.state)){
       row.state="inconclusive";
@@ -117,6 +119,19 @@ function stopRun(reason="Session ended"){
   report.ended=new Date().toISOString();
   report.result=reportOutcome(Object.values(r.rows),report.events,r.reviewCount);
   summary.textContent=report.result.label+" · "+report.result.measured+" / "+report.result.selected+" modules completed · "+report.result.review+" flagged for review";
+  cleanup(r);
+  setupNote.textContent="Session finished. Review each module or download the report.";
+  saveReport.disabled=false;updateSetup();
+}
+function finishSetup(r,reason){
+  cleanup(r);
+  updateSetup();
+  // Preserve setup errors while still letting the user retry with the same file.
+  for(const [id,row] of Object.entries(r.rows))if(row.state==="unavailable")paint(id,row);
+  setupNote.textContent=reason==="Session ended"?"Setup canceled. No session was started.":reason;
+  summary.textContent="No session started.";
+}
+function cleanup(r){
   run=null;
   cancelFrame(r);clearInterval(r.previewTimer);release(r.camera);closeAudio(r);setObjectAlert(r);
   if(r.mesh){const mesh=r.mesh;Promise.resolve(r.meshJob).catch(()=>{}).then(()=>mesh.close()).catch(()=>{});}
@@ -124,8 +139,6 @@ function stopRun(reason="Session ended"){
   if(r.referenceDescriptor)r.referenceDescriptor.fill(0);
   release(video.srcObject);video.srcObject=null;canvas.clearRect(0,0,overlay.width,overlay.height);
   source.textContent="Camera off";placeholder.hidden=false;guide.hidden=true;
-  setupNote.textContent="Session finished. Review each module or download the report.";
-  saveReport.disabled=false;updateSetup();
 }
 function draw(r){
   const w=video.videoWidth,h=video.videoHeight;
@@ -150,7 +163,7 @@ function showGuide(r,detail){
   guideText.textContent=detail;
 }
 function meshResult(r,result){
-  if(run!==r)return;
+  if(run!==r || r.pending)return;
   const now=performance.now(),pointsList=result.multiFaceLandmarks??[],p=pointsList.length===1?pointsList[0]:null;
   if(r.rows.gaze && r.rows.gaze.state!=="unavailable"){
     const framing=r.calibrated?null:calibrationHint(p,video.videoWidth/video.videoHeight,pointsList.length);
@@ -194,8 +207,10 @@ async function initMesh(r){
     mesh.onResults(result=>meshResult(r,result));
     r.meshJob=mesh.initialize();await cutoff(r.meshJob,30000,"Face model timed out.");
     if(run!==r || !r.camera?.active)return;
+    r.meshJob=mesh.send({image:video});await cutoff(r.meshJob,55000,"Face tracking warm-up timed out.");
+    if(run!==r || !r.camera?.active)return;
     r.meshReady=true;
-    group.forEach(id=>status(r,id,"waiting","Looking for one face…"));
+    group.forEach(id=>status(r,id,"waiting","Face tracking ready"));
     updateSetup();
   }catch(_){group.forEach(id=>unavailable(r,id,"Face model did not load. Check your connection and try again."));}
 }
@@ -203,10 +218,10 @@ async function initObjects(r){
   if(r.rows.objects?.state!=="starting")return;
   try{
     const engine=objectEngine();r.objectWorker=engine;
-    await cutoff(engine.ready,115000,"Object model timed out.");
+    await cutoff(engine.ready,175000,"Object model timed out.");
     if(run!==r || !r.camera?.active){engine.close();return;}
-    r.objects=engine;status(r,"objects","waiting","Waiting for video frames…");
-  }catch(e){r.objectWorker?.close();console.warn("Object model:",e.message);unavailable(r,"objects","Object model did not load. Reload this page to try again.");}
+    r.objects=engine;status(r,"objects","waiting","Object model ready");
+  }catch(e){r.objectWorker?.close();console.warn("Object model:",e.message);unavailable(r,"objects","Object model could not finish loading or warming up. Check your connection and try again.");}
 }
 async function initIdentity(r,file){
   if(r.rows.identity?.state!=="starting")return;
@@ -217,8 +232,10 @@ async function initIdentity(r,file){
     modelReady=true;
     const compare=worker.sample;
     if(run!==r || !r.camera?.active)return;
-    photo=await referenceBitmap(file);
-    const found=await cutoff(compare(photo),20000,"Could not analyze the reference photo.",
+    status(r,"identity","starting","Preparing the reference photo…");
+    photo=await cutoff(referenceBitmap(file),25000,"Could not decode the reference photo.",late=>{late.width=0;late.height=0;});
+    if(run!==r || !r.camera?.active)return;
+    const found=await cutoff(compare(photo),60000,"Reference analysis took too long. Keep this tab open and try again.",
       rows=>rows.forEach(x=>x.descriptor.fill(0)));
     if(run!==r || !r.camera?.active){found.forEach(x=>x.descriptor.fill(0));return;}
     if(found.length!==1){found.forEach(x=>x.descriptor.fill(0));throw Error("Reference photo must show exactly one detectable face.");}
@@ -229,10 +246,9 @@ async function initIdentity(r,file){
     r.referenceDescriptor=found[0].descriptor;
     r.compare=compare;
     status(r,"identity","waiting","Reference ready · face the camera");
-    record(r,"identity","info","Local reference loaded");
   }catch(e){
     r.identity?.close();console.warn("Face verification:",e.message);
-    const known=["Use a closer reference photo with the entire face visible.","Reference photo must show exactly one detectable face.","Use a JPEG, PNG or WebP, up to 8 MB.","Could not analyze the reference photo."];
+    const known=["Use a closer reference photo with the entire face visible.","Reference photo must show exactly one detectable face.","Use a JPEG, PNG or WebP, up to 8 MB.","Reference analysis took too long. Keep this tab open and try again.","Could not decode the reference photo."];
     const detail=modelReady?(known.includes(e.message)?e.message:"Could not analyze the reference photo. Try a clear JPEG, PNG or WebP.")
       :"Face verification model did not load. Reload this page to try again.";
     unavailable(r,"identity",detail);
@@ -241,7 +257,7 @@ async function initIdentity(r,file){
 // A preview-wide alert, not a location drawn on a newer camera frame.
 function syncPreview(r){
   let tone="neutral",matched=false,failure=null;
-  if(run===r && !document.hidden && r.ids.some(id=>id!=="audio")){
+  if(run===r && !r.pending && !document.hidden && r.ids.some(id=>id!=="audio")){
     const result=previewOutcome(r.rows,r.signalTimes,performance.now(),!!objectAlert.textContent);
     const watching=r.camera?.active && !video.paused && video.readyState>=2;
     tone=watching || result.tone==="danger"?result.tone:"neutral";
@@ -267,25 +283,32 @@ async function analyzeObjects(r,now){
   // Do not queue more camera frames while the worker analyzes the current one.
   if(!r.objects || r.objectsBusy || now-(r.objectAt??-Infinity)<150 || r.rows.objects.state==="unavailable")return;
   r.objectAt=now;r.objectsBusy=true;
+  const epoch=r.objectEpoch;
   try{
-    const det=await cutoff(r.objects.sample(video,now),25000,"Object sample timed out.");
+    const det=await cutoff(r.objects.sample(video,now),35000,"Object sample timed out.");
     if(run!==r || r.rows.objects.state==="unavailable" || !r.camera?.active)return;
-    const latency=performance.now()-now;
-    if(latency>2000){
-      // An old result is not a current observation.
+    if(document.hidden || video.paused || epoch!==r.objectEpoch)return;
+    const latency=performance.now()-now,timing=objectTiming(latency,r.previousObjectLatency);
+    r.previousObjectLatency=latency;
+    if(!timing.usable){
+      for(const streak of Object.values(r.objectStreaks))streak.update(null,now,0,0);
       setObjectAlert(r);
-      status(r,"objects","waiting","Analysis is behind the live camera");return;
+      status(r,"objects","waiting","Object analysis is too slow for this device");return;
     }
     const flags=[...new Set(det.map(x=>x.label).filter(x=>objectFlags.has(x)))].sort();
+    const lag=timing.delayed?" · "+(latency/1000).toFixed(1)+" s delay":"";
     for(const label of objectFlags){
-      if(r.objectStreaks[label].update(flags.includes(label)?label:null,now,450,2000))record(r,"objects","review","Model detected "+label+" in consecutive samples");
+      if(r.objectStreaks[label].update(flags.includes(label)?label:null,now,450,timing.maxGap))
+        record(r,"objects","review","Model detected "+label+" in consecutive samples"+lag,now);
     }
     const reviews=new Set(flags.filter(label=>r.objectStreaks[label].fired));
-    setObjectAlert(r,document.hidden?"":objectAlertText(reviews));
+    const alert=objectAlertText(reviews);
+    setObjectAlert(r,alert?alert+lag:"");
     const found=[...new Set(det.map(x=>x.label))].slice(0,6);
-    status(r,"objects","active",found.length?found.join(", "):"No supported objects detected in this sample",
+    status(r,"objects",timing.delayed?"delayed":"active",
+      (found.length?found.join(", "):"No supported objects detected in this sample")+lag,
       {sample:true,observed:true,attention:reviews.size?"review":null,
-        metrics:{last_detections:det.map(({label,score})=>({label,confidence:+score.toFixed(3)}))}});
+        metrics:{last_latency_ms:Math.round(latency),last_detections:det.map(({label,score})=>({label,confidence:+score.toFixed(3)}))}});
   }catch(e){if(run===r){console.warn("Object inference:",e.message);r.objectWorker?.close();unavailable(r,"objects","Object inference stopped. Try a new session.");}}
   finally{r.objectsBusy=false;}
 }
@@ -345,7 +368,7 @@ function cancelFrame(r){
   if(r.animation!=null)cancelAnimationFrame(r.animation);
 }
 function frame(r,mediaTime){
-  if(run!==r || !r.camera?.active)return;
+  if(run!==r || r.pending || !r.camera?.active)return;
   if(document.hidden || video.paused || video.readyState<2){
     canvas.clearRect(0,0,overlay.width,overlay.height);
     if(objectAlert.textContent)setObjectAlert(r);
@@ -386,13 +409,12 @@ async function cameraRun(r,file){
     },{once:true});
     video.srcObject=stream;await cutoff(video.play(),15000,"Camera preview did not start.");
     if(run!==r)return;
-    source.textContent="● Live webcam";placeholder.hidden=true;
-    record(r,"system","info","Camera started");
-    showGuide(r,"Keep your face centered and eyes open.");
+    source.textContent="● Live webcam · preparing checks";placeholder.hidden=true;
+    setupNote.textContent="Preparing selected checks. Monitoring starts only when all are ready.";
     group.forEach(id=>status(r,id,"starting","Loading local model…"));
     // Dedicated workers isolate the object and identity runtimes from
     // the legacy face-mesh WASM loader and keep the controls responsive.
-    void initMesh(r);void initObjects(r);void initIdentity(r,file);scheduleFrame(r);
+    await Promise.all([initMesh(r),initObjects(r),initIdentity(r,file)]);
   }catch(e){if(run===r){release(r.camera);video.srcObject=null;group.forEach(id=>unavailable(r,id,mediaMessage(e,"Camera")));}}
 }
 async function audioRun(r){
@@ -407,10 +429,14 @@ async function audioRun(r){
     if(run!==r)return;
     if(context.state!=="running")throw Error("Audio context suspended");
     const track=stream.getAudioTracks()[0],input=context.createMediaStreamSource(stream),sound=new Sound();
+    let pendingReady;
+    const firstReading=new Promise(resolve=>{pendingReady=resolve;});
+    r.resolveAudioReady=pendingReady;
     function onLevel({rms,peak,time}){
       if(run!==r || r.rows.audio.state==="unavailable")return;
       if(track.muted || context.state!=="running" || document.hidden){sound.pause();return;}
       r.lastAudioAt=performance.now();
+      if(r.pending){pendingReady();return;}
       const out=sound.level(rms,peak,time);
       if(out.flag)record(r,"audio","review",out.kind==="peak"?"Brief loud sound detected":"Sound above the calibrated background detected");
       status(r,"audio",out.ready?"active":"calibrating",out.ready?
@@ -419,8 +445,7 @@ async function audioRun(r){
          metrics:{last_dbfs:out.db,threshold_dbfs:out.thresholdDb??null}});
     }
     track.addEventListener("ended",()=>{if(run===r){unavailable(r,"audio","Microphone disconnected.");closeAudio(r);}},{once:true});
-    record(r,"audio","info","Microphone started · sound level only");
-    status(r,"audio","calibrating","Stay quiet while the microphone measures background sound.");
+    status(r,"audio","starting","Preparing the microphone…");
     let fallback=null;
     try{
       await cutoff(context.audioWorklet.addModule("/static/audio-level.js"),4500,"Audio meter did not load.");
@@ -443,6 +468,7 @@ async function audioRun(r){
       if(run!==r)return;
       if(track.muted || context.state!=="running" || document.hidden){
         sound.pause();r.lastAudioAt=performance.now();
+        if(r.pending)return;
         status(r,"audio","muted","Microphone analysis paused");return;
       }
       if(fallback)fallback();
@@ -450,25 +476,37 @@ async function audioRun(r){
         unavailable(r,"audio","No microphone readings. Check your input device and start again.");closeAudio(r);
       }
     },50);
+    await cutoff(firstReading,15000,"No response from the microphone meter.");
+    if(run===r)status(r,"audio","waiting","Microphone ready");
   }catch(e){if(run===r){unavailable(r,"audio",mediaMessage(e,"Microphone"));closeAudio(r);}}
 }
-function startRun(){
+async function startRun(){
   if(run || start.disabled)return;
   const chosen=selected(),file=chosen.includes("identity")?reference.files[0]:null;
   const rows=Object.fromEntries(chosen.map(id=>[id,{module:id,method:methods[id],state:"waiting",
     detail:"Waiting for "+(id==="audio"?"microphone":"camera")+" permission…",samples:0,observed:false,metrics:{}}]));
-  const r={ids:chosen,rows,reviewCount:0,startAt:performance.now(),lastTime:-1,signalTimes:{},gaze:new Gaze(),gazeStreak:new Streak(),
+  const r={ids:chosen,rows,pending:true,reviewCount:0,objectEpoch:0,lastTime:-1,signalTimes:{},gaze:new Gaze(),gazeStreak:new Streak(),
     objectStreaks:Object.fromEntries([...objectFlags].map(x=>[x,new Streak()])),
     identityStreak:new Streak(),facePresence:new Streak(),distances:[],challenge:new Challenge(crypto.getRandomValues(new Uint8Array(1))[0]%2?1:-1)};
   run=r;syncPreview(r);r.previewTimer=setInterval(()=>syncPreview(r),300);
-  report={schema_version:2,mode:"real-on-device",started:new Date().toISOString(),ended:null,modules:rows,events:[],omitted:0};
-  eventsList.replaceChildren();saveReport.disabled=true;reference.value="";
+  report=null;eventsList.replaceChildren();saveReport.disabled=true;
   for(const id of ids)paint(id,rows[id]);
-  updateSetup();setupNote.textContent="Selected modules start independently. Grant the browser permissions to continue.";
+  updateSetup();setupNote.textContent="Grant the requested permissions. The session waits for all selected checks.";
+  summary.textContent="Pending · preparing "+chosen.length+" selected checks";
+  if(!navigator.mediaDevices?.getUserMedia){unavailable(r,chosen[0],"Use a secure browser with camera/microphone support.");return;}
+  await Promise.all([audioRun(r),cameraRun(r,file)]);
+  if(run!==r)return;
+  r.pending=false;r.startAt=performance.now();r.signalTimes={};
+  report={schema_version:2,mode:"real-on-device",started:new Date().toISOString(),ended:null,modules:rows,events:[],omitted:0};
+  reference.value="";updateSetup();
+  setupNote.textContent="All selected checks are ready. Monitoring has started.";
   summary.textContent="Session in progress · "+chosen.length+" selected";
-  record(r,"system","info","Live session started");
-  if(!navigator.mediaDevices?.getUserMedia){chosen.forEach(id=>unavailable(r,id,"Use a secure browser with camera/microphone support."));return;}
-  void audioRun(r);void cameraRun(r,file);
+  record(r,"system","info","Live session started after preparation");
+  if(r.camera?.active){
+    source.textContent="● Live webcam";
+    showGuide(r,"Keep your face centered and eyes open.");
+    scheduleFrame(r);
+  }
 }
 saveReport.addEventListener("click",()=>{
   if(!report?.ended)return;
@@ -477,12 +515,18 @@ saveReport.addEventListener("click",()=>{
   const a=document.createElement("a");a.href=url;a.download="exam-monitor-live.json";
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
-document.addEventListener("visibilitychange",()=>{if(run){if(document.hidden)setObjectAlert(run);else syncPreview(run);}});
-video.addEventListener("pause",()=>{if(run)setObjectAlert(run);});
+function invalidateObjects(r){
+  r.objectEpoch++;
+  delete r.signalTimes.objects;
+  for(const streak of Object.values(r.objectStreaks))streak.update(null,performance.now(),0,0);
+  setObjectAlert(r);
+}
+document.addEventListener("visibilitychange",()=>{if(run){if(document.hidden)invalidateObjects(run);else syncPreview(run);}});
+video.addEventListener("pause",()=>{if(run)invalidateObjects(run);});
 start.addEventListener("click",startRun);
 stop.addEventListener("click",()=>stopRun());
 reset.addEventListener("click",()=>{
-  if(!run?.meshReady)return;
+  if(!run?.meshReady || run.pending)return;
   run.gaze=new Gaze();run.gazeStreak=new Streak();run.calibrated=false;
   run.rows.gaze.observed=false;
   showGuide(run,"Keep your face centered and eyes open.");

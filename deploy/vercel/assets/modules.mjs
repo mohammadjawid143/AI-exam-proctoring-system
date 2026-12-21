@@ -2,7 +2,7 @@ export const names={gaze:"Eye gaze",objects:"Object detection",audio:"Audio moni
 export const methods={gaze:"MediaPipe Face Mesh, calibrated iris/head tracking",objects:"YOLO26s (COCO) · phone, book, laptop, remote, TV",audio:"Calibrated microphone sound level (not speech recognition)",identity:"SSD MobileNet V1 + 68 landmarks, local one-to-one face comparison",liveness:"Active blink and head-turn challenge (not a passive anti-spoof model)"};
 export const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
 export function reportOutcome(rows,events,totalReview=null){
-  const measured=rows.filter(x=>x.observed && ["active","passed"].includes(x.state)).length;
+  const measured=rows.filter(x=>x.observed && ["active","delayed","passed"].includes(x.state)).length;
   const complete=rows.length>0 && measured===rows.length;
   const review=totalReview??events.filter(e=>e.kind==="review").length;
   return {complete,measured,selected:rows.length,review,label:!complete?(review?"Incomplete coverage · observations to review":"Incomplete coverage"):review?"Observations to review":"No review observations in this session"};
@@ -110,6 +110,12 @@ export function moduleIndicator(state,attention){
   if(attention==="noise")return {tone:"danger",label:"Noise"};
   if(attention==="review")return {tone:"danger",label:"Review"};
   return {tone:"normal",label:null};
+}
+
+// A slow result is evidence for its capture time, never a current all-clear.
+export function objectTiming(latency,previous=0){
+  return {usable:latency<=15000,delayed:latency>=2000,
+    maxGap:Math.max(2000,Math.min(16000,previous+1000))};
 }
 
 const previewMaxAge={gaze:1800,objects:2000,audio:1250,identity:3200,liveness:1800};
