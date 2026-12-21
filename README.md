@@ -54,7 +54,10 @@ media uploads. The browser cookie is short-lived simulation state, not an identi
 
 The hosted home page (also at `/live`) uses the visitor’s real camera or microphone. Select
 one module, make a custom selection, or use **Select all**. Agree to use the selected
-media, then choose **Start selected**. Face verification needs one reference photo of the
+media, then choose **Start selected**. Object boxes appear on the separate
+**Analyzed frame** preview: it shows the exact bitmap received by the detector,
+not the newer live camera image. Only one object frame is analyzed at a time.
+The preview is cleared at the end of the session. Face verification needs one reference photo of the
 consenting participant. Use **Stop session** and **Download JSON** for the combined report.
 
 | Browser module | What it measures |

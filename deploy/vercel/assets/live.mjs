@@ -1,4 +1,4 @@
-import {prohibited,faceHint,PhoneOverlay} from "./vision.mjs";
+import {prohibited,faceHint} from "./vision.mjs";
 import {Gaze,CALIBRATION} from "./gaze.mjs";
 import {names,methods,reportOutcome,moduleIndicator,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance} from "./modules.mjs";
 import {MESH,loadMesh,objectEngine,identityEngine,referenceBitmap} from "./engines.mjs";
@@ -7,6 +7,8 @@ const el=id=>document.getElementById(id);
 const [video,overlay,start,stop,reset,source,placeholder,eventsList,saveReport,summary,setupNote,reference,consent,all] =
   ["camera","overlay","start","stop","reset","source","placeholder","events","export","summary","setup-note","reference","consent","all"].map(el);
 const canvas=overlay.getContext("2d");
+const objectFrame=el("object-frame"),objectImage=el("object-image"),objectLatency=el("object-latency");
+const objectCanvas=objectImage.getContext("2d");
 const guide=el("gaze-guide"),guideText=el("guide-detail"),guideProgress=el("guide-progress"),guideCount=el("guide-count");
 const ids=Object.keys(names);
 const labels={center:"Centered",left:"Looking left",right:"Looking right",up:"Looking up",down:"Looking down",
@@ -85,6 +87,7 @@ function record(r,module,kind,observation){
 function unavailable(r,id,reason){
   if(run!==r || r.rows[id].state==="unavailable")return;
   status(r,id,"unavailable",reason);
+  if(id==="objects")clearObjectFrame(r);
   record(r,id,"coverage",reason);
   if(id==="gaze")guide.hidden=true;
 }
@@ -115,7 +118,7 @@ function stopRun(reason="Session ended"){
   report.result=reportOutcome(Object.values(r.rows),report.events,r.reviewCount);
   summary.textContent=report.result.label+" · "+report.result.measured+" / "+report.result.selected+" modules completed · "+report.result.review+" flagged for review";
   run=null;
-  cancelAnimationFrame(r.animation);release(r.camera);closeAudio(r);
+  cancelFrame(r);release(r.camera);closeAudio(r);clearObjectFrame(r);
   if(r.mesh){const mesh=r.mesh;Promise.resolve(r.meshJob).catch(()=>{}).then(()=>mesh.close()).catch(()=>{});}
   r.objectWorker?.close();r.identity?.close();
   if(r.referenceDescriptor)r.referenceDescriptor.fill(0);
@@ -130,21 +133,6 @@ function draw(r){
   canvas.clearRect(0,0,w,h);
   const now=performance.now();
   canvas.lineWidth=Math.max(2,w/300);
-  if(r.rows.objects && r.rows.objects.state!=="unavailable"){
-    const other=now-r.objectsCaptured<2000?r.boxes.filter(({label})=>label!=="person" && label!=="cell phone"):[];
-    for(const {box,label,score,confirmed=r.objectStreaks[label]?.fired} of [...other,...r.phoneOverlay.visible(now)]){
-      canvas.strokeStyle=confirmed?"#ff788b":"#ffd186";
-      canvas.strokeRect(box.x*w,box.y*h,box.w*w,box.h*h);
-      // The video and canvas are mirrored in CSS. Flip just the text back.
-      canvas.save();canvas.translate(w,0);canvas.scale(-1,1);
-      canvas.font="bold 15px sans-serif";
-      const text=label+" "+Math.round(100*score)+"%",tw=canvas.measureText(text).width+8;
-      const x=Math.max(0,Math.min(w-tw,w*(1-box.x-box.w))),y=Math.max(0,box.y*h-22);
-      canvas.fillStyle="#091721";canvas.fillRect(x,y,tw,21);
-      canvas.fillStyle=canvas.strokeStyle;canvas.fillText(text,x+4,y+16);
-      canvas.restore();
-    }
-  }
   if(r.compare && r.rows.identity.state!=="unavailable"){
     const fresh=now-r.facesCaptured<1500;
     canvas.strokeStyle="#9ee5ce";
@@ -250,29 +238,68 @@ async function initIdentity(r,file){
     unavailable(r,"identity",detail);
   }finally{if(photo){photo.width=0;photo.height=0;}}
 }
+function clearObjectFrame(r){
+  objectFrame.hidden=true;objectImage.width=0;objectImage.height=0;objectLatency.textContent="";
+  if(r.objectSample){r.objectSample.width=0;r.objectSample.height=0;}
+}
+function showObjectFrame(sample,det,latency,reviews){
+  const {width:w,height:h}=sample;
+  if(!w || !h)return;
+  if(objectImage.width!==w)objectImage.width=w;
+  if(objectImage.height!==h)objectImage.height=h;
+  objectCanvas.drawImage(sample,0,0);
+  objectCanvas.lineWidth=Math.max(2,w/260);
+  objectCanvas.font="bold 15px sans-serif";
+  for(const {box,label,score} of det){
+    if(label==="person")continue;
+    const color=reviews.has(label)?"#ff788b":"#ffd186";
+    objectCanvas.strokeStyle=color;
+    objectCanvas.strokeRect(box.x*w,box.y*h,box.w*w,box.h*h);
+    // The matched image is mirrored, just like the live webcam.
+    objectCanvas.save();objectCanvas.translate(w,0);objectCanvas.scale(-1,1);
+    const text=label+" "+Math.round(100*score)+"%",tw=objectCanvas.measureText(text).width+8;
+    const x=Math.max(0,Math.min(w-tw,w*(1-box.x-box.w))),y=Math.max(0,box.y*h-22);
+    objectCanvas.fillStyle="#091721";objectCanvas.fillRect(x,y,tw,21);
+    objectCanvas.fillStyle=color;objectCanvas.fillText(text,x+4,y+16);
+    objectCanvas.restore();
+  }
+  objectLatency.textContent=Math.round(latency)+" ms to analyze";
+  objectFrame.hidden=false;
+}
 const objectFlags=new Set(prohibited);
 async function analyzeObjects(r,now){
-  if(!r.objects || r.objectsBusy || now-(r.objectAt??-10000)<450 || r.rows.objects.state==="unavailable")return;
+  // One request in flight; take a recent frame when the worker is free.
+  // Do not queue more camera frames while the worker analyzes the current one.
+  if(!r.objects || r.objectsBusy || now-(r.objectAt??-Infinity)<150 || r.rows.objects.state==="unavailable")return;
   r.objectAt=now;r.objectsBusy=true;
+  const sample=r.objectSample??=document.createElement("canvas");
   try{
-    const det=await cutoff(r.objects.sample(video,now),25000,"Object sample timed out.");
+    const det=await cutoff(r.objects.sample(video,now,bitmap=>{
+      if(run!==r || !r.camera?.active)return;
+      if(sample.width!==bitmap.width)sample.width=bitmap.width;
+      if(sample.height!==bitmap.height)sample.height=bitmap.height;
+      sample.getContext("2d").drawImage(bitmap,0,0);
+    }),25000,"Object sample timed out.");
     if(run!==r || r.rows.objects.state==="unavailable" || !r.camera?.active)return;
-    if(performance.now()-now>2000){
-      status(r,"objects","waiting","Waiting for a fresh detection");return;
+    const latency=performance.now()-now;
+    if(latency>2000){
+      // A late result can be inspected on its own frame, but it is not
+      // current evidence and won't update the report or show a red box.
+      showObjectFrame(sample,det,latency,new Set());
+      status(r,"objects","waiting","Analysis is behind the live camera");return;
     }
-    r.boxes=det;
-    r.objectsCaptured=now;
-    const flags=[...new Set(r.boxes.map(x=>x.label).filter(x=>objectFlags.has(x)))].sort();
+    const flags=[...new Set(det.map(x=>x.label).filter(x=>objectFlags.has(x)))].sort();
     for(const label of objectFlags){
       if(r.objectStreaks[label].update(flags.includes(label)?label:null,now,450,2000))record(r,"objects","review","Model detected "+label+" in consecutive samples");
     }
-    r.phoneOverlay.update(det,now,performance.now(),r.objectStreaks["cell phone"].fired);
-    const found=[...new Set(r.boxes.map(x=>x.label))].slice(0,6);
+    const reviews=new Set(flags.filter(label=>r.objectStreaks[label].fired));
+    showObjectFrame(sample,det,latency,reviews);
+    const found=[...new Set(det.map(x=>x.label))].slice(0,6);
     status(r,"objects","active",found.length?found.join(", "):"No supported objects detected in this sample",
-      {sample:true,observed:true,attention:flags.some(label=>r.objectStreaks[label].fired)?"review":null,
-        metrics:{last_detections:r.boxes.map(({label,score})=>({label,confidence:+score.toFixed(3)}))}});
-  }catch(e){console.warn("Object inference:",e.message);r.objectWorker?.close();unavailable(r,"objects","Object inference stopped. Try a new session.");}
-  finally{r.objectsBusy=false;}
+      {sample:true,observed:true,attention:reviews.size?"review":null,
+        metrics:{last_detections:det.map(({label,score})=>({label,confidence:+score.toFixed(3)}))}});
+  }catch(e){if(run===r){console.warn("Object inference:",e.message);r.objectWorker?.close();unavailable(r,"objects","Object inference stopped. Try a new session.");}}
+  finally{sample.width=0;sample.height=0;r.objectsBusy=false;}
 }
 async function analyzeIdentity(r,now){
   if(!r.compare || r.identityBusy || now-(r.identityAt??-10000)<600 || r.rows.identity.state==="unavailable")return;
@@ -320,12 +347,21 @@ async function analyzeIdentity(r,now){
   }catch(e){console.warn("Face comparison:",e.message);r.identity?.close();unavailable(r,"identity","Face comparison stopped. Try a new session.");}
   finally{r.identityBusy=false;}
 }
-function frame(r){
+function scheduleFrame(r){
+  if(typeof video.requestVideoFrameCallback==="function"){
+    r.videoFrame=video.requestVideoFrameCallback((_,info)=>frame(r,info.mediaTime));
+  }else r.animation=requestAnimationFrame(()=>frame(r,video.currentTime));
+}
+function cancelFrame(r){
+  if(r.videoFrame!=null)video.cancelVideoFrameCallback?.(r.videoFrame);
+  if(r.animation!=null)cancelAnimationFrame(r.animation);
+}
+function frame(r,mediaTime){
   if(run!==r || !r.camera?.active)return;
   if(document.hidden || video.paused || video.readyState<2){
     canvas.clearRect(0,0,overlay.width,overlay.height);
-  }else if(video.currentTime!==r.lastTime){
-    r.lastTime=video.currentTime;
+  }else if(mediaTime!==r.lastTime){
+    r.lastTime=mediaTime;
     const now=performance.now();
     void analyzeObjects(r,now);
     void analyzeIdentity(r,now);
@@ -338,7 +374,7 @@ function frame(r){
     }
     draw(r);
   }
-  r.animation=requestAnimationFrame(()=>frame(r));
+  scheduleFrame(r);
 }
 function mediaMessage(e,device){
   return e.name==="NotAllowedError"?device+" permission was not granted.":e.name==="NotFoundError"?device+" not found.":
@@ -356,6 +392,7 @@ async function cameraRun(r,file){
       if(run!==r)return;
       group.forEach(id=>{if(r.rows[id].state!=="passed")unavailable(r,id,"Camera disconnected.");});
       source.textContent="Camera disconnected";placeholder.hidden=false;guide.hidden=true;video.srcObject=null;
+      cancelFrame(r);clearObjectFrame(r);
       canvas.clearRect(0,0,overlay.width,overlay.height);
     },{once:true});
     video.srcObject=stream;await cutoff(video.play(),15000,"Camera preview did not start.");
@@ -366,7 +403,7 @@ async function cameraRun(r,file){
     group.forEach(id=>status(r,id,"starting","Loading local model…"));
     // Dedicated workers isolate the object and identity runtimes from
     // the legacy face-mesh WASM loader and keep the controls responsive.
-    void initMesh(r);void initObjects(r);void initIdentity(r,file);frame(r);
+    void initMesh(r);void initObjects(r);void initIdentity(r,file);scheduleFrame(r);
   }catch(e){if(run===r){release(r.camera);video.srcObject=null;group.forEach(id=>unavailable(r,id,mediaMessage(e,"Camera")));}}
 }
 async function audioRun(r){
@@ -432,7 +469,7 @@ function startRun(){
   const rows=Object.fromEntries(chosen.map(id=>[id,{module:id,method:methods[id],state:"waiting",
     detail:"Waiting for "+(id==="audio"?"microphone":"camera")+" permission…",samples:0,observed:false,metrics:{}}]));
   const r={ids:chosen,rows,reviewCount:0,startAt:performance.now(),lastTime:-1,gaze:new Gaze(),gazeStreak:new Streak(),
-    phoneOverlay:new PhoneOverlay(),objectStreaks:Object.fromEntries([...objectFlags].map(x=>[x,new Streak()])),
+    objectStreaks:Object.fromEntries([...objectFlags].map(x=>[x,new Streak()])),
     identityStreak:new Streak(),facePresence:new Streak(),distances:[],challenge:new Challenge(crypto.getRandomValues(new Uint8Array(1))[0]%2?1:-1)};
   run=r;
   report={schema_version:2,mode:"real-on-device",started:new Date().toISOString(),ended:null,modules:rows,events:[],omitted:0};
