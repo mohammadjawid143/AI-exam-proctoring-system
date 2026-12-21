@@ -18,16 +18,16 @@ class HostedAppTest(unittest.TestCase):
         with TestClient(app, base_url=HOST) as browser:
             home = browser.get("/demo")
             self.assertIn('href="/live"', home.text)
-            self.assertEqual(home.headers["permissions-policy"], "camera=(), microphone=()")
+            self.assertEqual(home.headers["permissions-policy"], "camera=(), microphone=(), display-capture=(), fullscreen=()")
             live = browser.get("/")
             self.assertEqual(live.content, browser.get("/live").content)
             self.assertEqual(live.status_code, 200)
             self.assertIn("Start selected", live.text)
-            self.assertEqual(live.headers["permissions-policy"], "camera=(self), microphone=(self)")
+            self.assertEqual(live.headers["permissions-policy"], "camera=(self), microphone=(self), display-capture=(self), fullscreen=(self)")
             self.assertIn("default-src 'none'", live.headers["content-security-policy"])
             self.assertIn("Face verification reference", live.text)
             self.assertIn("form-action 'none'", live.headers["content-security-policy"])
-            for path in ("/static/live.css", "/static/live.mjs", "/static/gaze.mjs", "/static/vision.mjs", "/static/engines.mjs", "/static/modules.mjs", "/static/identity-worker.js", "/static/object-worker.js"):
+            for path in ("/static/live.css", "/static/live.mjs", "/static/exam.mjs", "/static/gaze.mjs", "/static/vision.mjs", "/static/engines.mjs", "/static/modules.mjs", "/static/identity-worker.js", "/static/object-worker.js"):
                 self.assertEqual(browser.get(path).status_code, 200)
             worker_policy = browser.get("/static/identity-worker.js").headers["content-security-policy"]
             self.assertIn("script-src blob: 'wasm-unsafe-eval'", worker_policy)

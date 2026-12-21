@@ -48,3 +48,36 @@ h3{margin:0;font-size:.9rem}.intro{max-width:64ch}.setup{margin-bottom:14px}.cho
 .profile-row { margin: 0 0 .65rem; }
 .profile-row select { margin-top: .3rem; max-width: 100%; color: inherit; background: #111b29;
   border: 1px solid var(--line); border-radius: .5rem; padding: .4rem .55rem; font: inherit; }
+
+[hidden] { display:none !important; }
+.exam-organizer { margin-bottom: 1rem; }
+.exam-organizer summary { cursor: pointer; font-weight: 750; }
+.exam-organizer form, .exam-link-box { display: grid; gap: .5rem; }
+.exam-organizer input[type="text"], .exam-organizer textarea, .exam-questions textarea {
+  min-width: 0; width: 100%; padding: .55rem .68rem; border-radius: 7px;
+  border: 1px solid var(--line); background: #0b1320; color: inherit; font: inherit;
+}
+.exam-organizer label, .exam-questions label { font-size: .9rem; }
+.exam-organizer button, .exam-enter { justify-self: start; margin-top: .5rem; }
+.exam-policy { margin: .85rem 0; }
+.exam-warning { color: #ffd592; font-size: .9rem; }
+.exam-warning:empty, #exam-enter-note:empty { display:none; }
+#exam-area:fullscreen { width:100%; height:100%; max-width:none; overflow:auto; background:#0b131d; padding:1rem max(1rem, calc((100vw - 1180px) / 2)); }
+.exam-running :is(.mast,.hero,.setup,.signals,.log,.exam-organizer) { display:none; }
+.exam-running .desk { display:grid; grid-template-columns:minmax(0, 2fr) minmax(240px,1fr); align-items:start; }
+.exam-running .exam-toolbar {
+  position:sticky; top:0; z-index:5; margin-bottom:.7rem; display:flex; align-items:center; flex-wrap:wrap;
+  gap:.45rem 1rem; justify-content:space-between; background:#101b29;
+}
+.exam-toolbar .controls { margin:0; }
+#exam-record-status { color:var(--mint); font-weight:750; }
+.exam-questions ol { padding-inline-start:1.7rem; display:grid; gap:1.1rem; }
+.exam-questions li { padding-inline-start:.25rem; }
+.exam-questions label { display:block; white-space:pre-wrap; overflow-wrap:anywhere; }
+.exam-questions textarea { display:block; margin:.45rem 0 0; resize:vertical; }
+.exam-paused .exam-questions { display:none; }
+@media(max-width:720px) {
+  .exam-running .desk { grid-template-columns:1fr; }
+  .exam-running .camera-panel { grid-row:1; }
+  .exam-running .camera-panel .preview { max-height:20vh; }
+}

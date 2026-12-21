@@ -96,6 +96,22 @@ cd .vercel-stage
 vercel deploy --prod
 ```
 
+### Organizer exam links
+
+In **Organizer setup** on the hosted live page, add an exam title and one question per line.
+An organizer can request **fullscreen**, **recording of the exam tab**, or both. Share the
+generated participant link only with the intended people: anyone holding it can read the
+questions and options. The browser reads them from the link, not a server-side exam account.
+
+Participants explicitly allow their own devices and, for capture, choose **This Tab** in a
+supporting desktop Chrome/Edge version. The tab identity is verified before recording. Other
+tabs, windows, screens, and audio tracks are not recorded. After checks and calibration,
+fullscreen sessions start with a separate user click. Exiting fullscreen pauses the question
+view; fullscreen and visible/hidden transitions are logged for human review. An ordinary web
+page cannot lock down the browser, stop users opening other tabs, or provide tamper-proof exam
+enforcement. Captured video and answers stay in browser memory and are downloaded separately,
+not uploaded or submitted automatically. The tab recording caps at 45 minutes or 160 MiB.
+
 To connect this repository to Vercel without the CLI, import the repository in
 Vercel and set **Root Directory** to `deploy/vercel`. This checked-in bundle is
 generated from the same source; CI checks that it matches a fresh build.

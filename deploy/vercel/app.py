@@ -127,7 +127,11 @@ async def policy(request, call_next):
         response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     live = request.url.path in ("/", "/live")
-    response.headers["Permissions-Policy"] = "camera=(self), microphone=(self)" if live else "camera=(), microphone=()"
+    response.headers["Permissions-Policy"] = (
+        "camera=(self), microphone=(self), display-capture=(self), fullscreen=(self)"
+        if live else
+        "camera=(), microphone=(), display-capture=(), fullscreen=()"
+    )
     response.headers["Referrer-Policy"] = "no-referrer"
     if live:
         # The legacy MediaPipe WASM bindings generate adapter functions at runtime.

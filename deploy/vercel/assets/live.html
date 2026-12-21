@@ -8,15 +8,40 @@
 <script type="module" src="/static/live.mjs"></script>
 </head>
 <body>
-<main>
+<main id="exam-area">
 <header class="mast"><a class="brand" href="/">AI EXAM PROCTORING</a><nav aria-label="Modes"><strong aria-current="page">Live workspace</strong><a href="/demo">Synthetic demo ↗</a></nav></header>
 <section class="hero" aria-labelledby="title">
 <p class="eyebrow">LIVE WORKSTATION · ON-DEVICE INFERENCE</p>
 <h1 id="title">Live exam monitoring</h1>
 <p class="intro">Run one module, select a combination, or run all five with a shared session report.</p>
 </section>
+<details id="exam-organizer" class="panel exam-organizer" hidden>
+<summary>Organizer setup</summary>
+<p class="note">Create a shareable exam link. Anyone with the link can read its questions and options. This is not a managed kiosk or a private submission system.</p>
+<form id="exam-creator-form">
+  <label for="exam-draft-title">Exam title</label><input id="exam-draft-title" type="text" maxlength="100" required dir="auto">
+  <label for="exam-draft-questions">Questions (one per line)</label>
+  <textarea id="exam-draft-questions" rows="5" maxlength="4500" required dir="auto"></textarea>
+  <label class="consent"><input id="exam-draft-record" type="checkbox"> Require recording of the exam tab (desktop Chrome/Edge)</label>
+  <label class="consent"><input id="exam-draft-fullscreen" type="checkbox"> Require fullscreen and log exits from the exam page</label>
+  <p class="note">Participants must grant their own permissions. Other tabs cannot be disabled by this website.</p>
+  <button type="submit">Create exam link</button>
+</form>
+<div id="exam-link-box" class="exam-link-box" hidden>
+  <label for="exam-link">Participant link</label><input id="exam-link" type="text" readonly>
+  <div class="controls"><button id="exam-copy" class="secondary" type="button">Copy link</button><button id="exam-preview-link" class="secondary" type="button">Preview as participant</button></div>
+</div>
+<p id="exam-creator-message" class="note" role="status"></p>
+</details>
 <section class="panel setup" aria-labelledby="setup-title">
 <header class="panel-head"><div><h2 id="setup-title">Choose modules</h2><p class="note">For testing with your own devices, or with a participant who has agreed.</p></div><button id="all" type="button" class="secondary">Select all</button></header>
+<div id="exam-preflight" class="reference exam-policy" hidden>
+  <h3 id="exam-policy-title">Exam requirements</h3>
+  <p id="exam-policy" class="note"></p><p id="exam-unavailable" class="exam-warning" role="status"></p>
+  <button id="exam-allow-record" type="button" class="secondary" hidden>Allow exam tab recording</button>
+  <button id="exam-release-record" type="button" class="secondary" hidden>Stop sharing before start</button>
+  <p id="exam-record-permission" class="note" role="status" hidden></p>
+</div>
 <div id="choices" class="choices"></div>
 <div id="object-profile-row" class="reference profile-row" hidden>
   <label for="object-profile">Object detection performance</label>
@@ -35,10 +60,26 @@
 <button id="resume-camera" type="button" class="secondary" hidden>Resume camera</button>
 <button id="reset" type="button" disabled>Recalibrate gaze</button>
 </div>
+<button id="exam-enter" class="exam-enter" type="button" hidden>Enter fullscreen and start exam</button>
+<p id="exam-enter-note" class="note" role="status"></p>
 <p id="setup-stage" class="setup-stage" role="status" data-stage="idle">Not started</p>
 <p class="note" id="setup-note" role="status"></p>
 </section>
+<section id="exam-toolbar" class="panel exam-toolbar" hidden aria-label="Exam controls">
+  <div role="status" id="exam-record-status">Not recording</div>
+  <p class="exam-warning" id="exam-focus-warning" role="status" hidden>Fullscreen ended. Return to fullscreen to see the questions again.</p>
+  <div class="controls">
+    <button id="exam-return" type="button" hidden>Return to fullscreen</button>
+    <button id="exam-stop-record" type="button" class="secondary" hidden>Stop recording</button>
+    <button id="exam-finish" type="button" class="secondary">Finish exam</button>
+  </div>
+</section>
 <div class="desk">
+<section id="exam-questions" class="panel exam-questions" hidden aria-labelledby="exam-question-title">
+  <h2 id="exam-question-title" dir="auto">Exam questions</h2>
+  <p class="note">Answers stay on this device. Download them when you finish.</p>
+  <ol id="exam-question-list"></ol>
+</section>
 <section class="panel camera-panel" aria-labelledby="preview-title">
 <header class="panel-head"><h2 id="preview-title">Camera preview</h2><span class="badge" id="source">Camera off</span></header>
 <div class="preview" id="webcam-preview">
@@ -65,6 +106,13 @@
 <section class="panel log" aria-labelledby="log-title">
 <header class="panel-head"><div><h2 id="log-title">Session report</h2><p class="note">Flags are observations for human review, not rulings about misconduct.</p></div>
 <button id="export" class="secondary" type="button" disabled>Download JSON</button></header>
+<div id="exam-downloads" hidden>
+  <div class="controls">
+    <button id="exam-save-answers" class="secondary" type="button">Download answers</button>
+    <button id="exam-save-video" class="secondary" type="button" disabled>Download tab video</button>
+  </div>
+  <p id="exam-download-note" class="note" role="status"></p>
+</div>
 <p class="status" id="summary">No session yet.</p>
 <ol id="events" aria-label="Recent session events"></ol>
 </section>

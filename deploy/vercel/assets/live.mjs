@@ -1,6 +1,7 @@
 import {prohibited,faceHint,objectAlertText} from "./vision.mjs";
 import {Gaze,CALIBRATION} from "./gaze.mjs";
 import {names,methods,reportOutcome,moduleIndicator,previewOutcome,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance,objectTiming,setupStage,deviceError,chooseObjectVariant,keepQuality,objectModelNames} from "./modules.mjs";
+import {mountExam} from "./exam.mjs";
 import {MESH,loadMesh,objectEngine,identityEngine,referenceBitmap} from "./engines.mjs";
 
 const el=id=>document.getElementById(id);
@@ -32,6 +33,12 @@ for(const id of ids){
   el("results").append(card);cards[id]={card,badge,detail,samples,meter};
 }
 let run=null,report=null;
+const exam=mountExam({
+  refresh:updateSetup,
+  log:(kind,text)=>{if(run)record(run,"exam",kind,text);},
+  finish:(reason)=>stopRun(reason),
+  onRecordingFinal:(status)=>{if(report?.exam)report.exam.screen_recording_status=status;},
+});
 const selected=()=>ids.filter(id=>choice[id].checked);
 const stateLabels={off:"Not selected",waiting:"Waiting",starting:"Loading",ready:"Ready",calibrating:"Calibrating",active:"Measured",delayed:"Delayed sample",passed:"Completed",inconclusive:"Inconclusive",unavailable:"Unavailable",muted:"Input paused"};
 function updateSetup(){
@@ -41,7 +48,7 @@ function updateSetup(){
   objectProfile.disabled=locked;
   all.disabled=reference.disabled=consent.disabled=locked;
   for(const id of ids) choice[id].disabled=locked;
-  start.disabled=locked || !wanted.length || !consent.checked || (wanted.includes("identity") && !reference.files.length);
+  start.disabled=locked || !exam.ready() || !wanted.length || !consent.checked || (wanted.includes("identity") && !reference.files.length);
   stop.disabled=!locked;stop.textContent=run?.pending?"Cancel setup":"Stop session";
   reset.disabled=!!run?.pending || !run?.meshReady || !wanted.includes("gaze") || run.rows.gaze.state==="unavailable";
   if(!locked && !report)for(const id of ids)paint(id,wanted.includes(id)?{state:"waiting",detail:methods[id],samples:0}:null);
@@ -127,6 +134,7 @@ function stopRun(reason="Session ended"){
     }
   }
   record(r,"system","info",reason);
+  if(report.exam)Object.assign(report.exam,exam.summary());
   report.ended=new Date().toISOString();
   report.result=reportOutcome(Object.values(r.rows),report.events,r.reviewCount);
   summary.textContent=report.result.label+" · "+report.result.measured+" / "+report.result.selected+" modules completed · "+report.result.review+" flagged for review";
@@ -145,7 +153,7 @@ function finishSetup(r,reason){
   summary.textContent="No session started.";
 }
 function cleanup(r){
-  run=null;
+  run=null;exam.end(!r.pending);
   cancelFrame(r);clearInterval(r.previewTimer);clearTimeout(r.readyTimer);clearTimeout(r.calibrationTimer);
   r.resolveCamera?.(false);resumeCamera.hidden=true;release(r.camera);closeAudio(r);setObjectAlert(r);
   if(r.mesh){const mesh=r.mesh;Promise.resolve(r.meshJob).catch(()=>{}).then(()=>mesh.close()).catch(()=>{});}
@@ -584,7 +592,7 @@ async function startRun(){
   const r={ids:chosen,rows,pending:true,reviewCount:0,objectProfile:objectProfile.value,objectEpoch:0,lastTime:-1,signalTimes:{},gaze:new Gaze(),gazeStreak:new Streak(),
     objectStreaks:Object.fromEntries([...objectFlags].map(x=>[x,new Streak()])),
     identityStreak:new Streak(),facePresence:new Streak(),distances:[],challenge:new Challenge(crypto.getRandomValues(new Uint8Array(1))[0]%2?1:-1)};
-  run=r;syncPreview(r);r.previewTimer=setInterval(()=>syncPreview(r),300);
+  run=r;exam.lock(true);syncPreview(r);r.previewTimer=setInterval(()=>syncPreview(r),300);
   report=null;eventsList.replaceChildren();saveReport.disabled=true;
   for(const id of ids)paint(id,rows[id]);
   updateSetup();setupNote.textContent="Allow camera and/or microphone if Chrome asks. If no prompt appears, check site permissions.";
@@ -639,10 +647,26 @@ function beginCalibration(r){
   maybeStartMonitoring(r);
 }
 function maybeStartMonitoring(r){
-  if(run!==r || !r.pending || !r.calibrating || setupStage(r.rows,r.calibrating,r.calibrated,r.audioCalibrated)!=="monitoring")return;
+  if(run!==r || !r.pending || !r.calibrating || r.examWaiting || setupStage(r.rows,r.calibrating,r.calibrated,r.audioCalibrated)!=="monitoring")return;
   clearTimeout(r.calibrationTimer);
+  if(exam.config?.fullscreen){
+    r.examWaiting=true;
+    phase("Ready · enter fullscreen to start","ready");
+    summary.textContent="Ready for exam · fullscreen required";
+    setupNote.textContent="All checks are ready. Monitoring and any recording start when you enter fullscreen.";
+    exam.awaitFullscreen(()=>enterMonitoring(r));
+    return;
+  }
+  enterMonitoring(r);
+}
+function enterMonitoring(r){
+  if(run!==r || !r.pending)return;
+  let examDetails;
+  try{examDetails=exam.start();}
+  catch(e){finishSetup(r,"Setup failed · "+e.message);return;}
   r.pending=false;r.calibrating=false;r.startAt=performance.now();r.signalTimes={};
   report={schema_version:2,mode:"real-on-device",started:new Date().toISOString(),ended:null,modules:r.rows,events:[],omitted:0};
+  if(examDetails)report.exam=examDetails;
   const waiting={gaze:"Gaze calibrated · waiting for a new frame",objects:(r.rows.objects?.metrics.model??"YOLO26")+" · waiting for a video sample",audio:"Microphone calibrated · waiting for a reading",
     identity:"Reference ready · face the camera",liveness:"Face the camera to start the liveness challenge"};
   for(const id of r.ids)status(r,id,"waiting",waiting[id]);
@@ -677,5 +701,5 @@ reset.addEventListener("click",()=>{
   status(run,"gaze","calibrating","Look straight ahead · 0 / "+CALIBRATION);
   record(run,"gaze","info","Gaze recalibration requested");
 });
-window.addEventListener("pagehide",()=>stopRun());
-updateSetup();
+window.addEventListener("pagehide",()=>{if(run)stopRun();else exam.end(false);});
+exam.lock(false);
