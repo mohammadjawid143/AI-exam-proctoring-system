@@ -17,20 +17,30 @@ export class Streak {
   }
 }
 export class Sound {
-  baseline=[]; threshold=null; streak=new Streak();
-  sample(samples,now){
-    const rms=Math.sqrt(mean(Array.from(samples,x=>x*x)));
+  calibrationWindows=40; baseline=[]; threshold=null; until=-Infinity; previous=null;
+  static measure(samples){
+    let sum=0,peak=0;
+    for(const x of samples){sum+=x*x;peak=Math.max(peak,Math.abs(x));}
+    return {rms:Math.sqrt(sum/samples.length),peak};
+  }
+  pause(){this.until=-Infinity;this.previous=null;if(this.threshold===null)this.baseline=[];}
+  level(rms,peak,now){
     const db=Math.round(20*Math.log10(Math.max(rms,0.00001)));
+    if(this.previous!==null && now-this.previous>450)this.pause();
+    this.previous=now;
     if(this.threshold===null){
       this.baseline.push(rms);
-      if(this.baseline.length>=30){
+      if(this.baseline.length>=this.calibrationWindows){
         const mid=[...this.baseline].sort((a,b)=>a-b)[Math.floor(this.baseline.length/2)];
-        this.threshold=Math.max(.015,mid*2.8);
+        this.threshold=Math.max(.006,mid*2.4,mid+.004);
       }
       return {db,ready:false,flag:false};
     }
     const loud=rms>=this.threshold;
-    return {db,ready:true,loud,flag:this.streak.update(loud?"sound":null,now,2500,300),
+    const sharp=peak>=Math.max(.045,this.threshold*4.5) && rms>=Math.max(.002,this.threshold*.30);
+    const flag=(loud||sharp) && now>=this.until;
+    if(loud||sharp)this.until=now+1150;
+    return {db,ready:true,alert:now<this.until,flag,kind:loud?"level":"peak",
       thresholdDb:Math.round(20*Math.log10(this.threshold))};
   }
 }
@@ -43,6 +53,16 @@ export function faceMotion(p,aspect){
   const corners=p[263].x-p[33].x;
   return {ear:(eye(33,160,158,133,153,144)+eye(362,385,387,263,373,380))/2,
     yaw:corners>1e-5?(p[4].x-(p[33].x+p[263].x)/2)/corners:NaN};
+}
+export function calibrationHint(points,aspect,faceCount){
+  if(faceCount!==1 || !points || points.length<478)return "Position one face inside the guide.";
+  const x=(points[33].x+points[263].x)/2,y=(points[33].y+points[263].y)/2;
+  if(x<.31 || x>.69 || y<.20 || y>.74)return "Move your face toward the center of the frame.";
+  if(points[263].x-points[33].x<.075)return "Move a little closer to the camera.";
+  const {ear,yaw}=faceMotion(points,aspect);
+  if(!Number.isFinite(yaw)||Math.abs(yaw)>.24)return "Face forward and look at the center.";
+  if(!Number.isFinite(ear)||ear<.16)return "Keep your eyes open and look straight ahead.";
+  return null;
 }
 export class Challenge {
   constructor(side){this.side=side;this.step="baseline";this.samples=[];this.blinks=0;this.closed=false;this.started=null;this.previous=null;}
@@ -85,6 +105,9 @@ export function faceDistance(a,b){
 export function moduleIndicator(state,attention){
   if(state==="unavailable")return {tone:"danger",label:"Error"};
   if(attention==="timeout")return {tone:"danger",label:"Timed out"};
+  if(attention==="no-face")return {tone:"danger",label:"No face"};
+  if(attention==="multiple-faces")return {tone:"danger",label:"Multiple faces"};
+  if(attention==="noise")return {tone:"danger",label:"Noise"};
   if(attention==="review")return {tone:"danger",label:"Review"};
   return {tone:"normal",label:null};
 }

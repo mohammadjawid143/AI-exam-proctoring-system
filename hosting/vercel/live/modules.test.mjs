@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {Challenge,Sound,Streak,faceDistance,reportOutcome,moduleIndicator} from "./modules.mjs";
+import {Challenge,Sound,Streak,faceDistance,reportOutcome,moduleIndicator,calibrationHint} from "./modules.mjs";
 test("A sustained observation requires consecutive samples and fires once",()=>{
   const s=new Streak();
   assert.equal(s.update("phone",0,1200,900),false);
@@ -9,13 +9,25 @@ test("A sustained observation requires consecutive samples and fires once",()=>{
   assert.equal(s.update("phone",3000,1200,900),true);
   assert.equal(s.update("phone",3700,1200,900),false);
 });
-test("Audio calibrates on real sample amplitudes and flags only sustained above threshold",()=>{
-  const s=new Sound(),wave=Float32Array.from({length:128},(_,i)=>Math.sin(i/4)*.2);
-  for(let i=0;i<30;i++)assert.equal(s.sample(new Float32Array(128),i*100).ready,false);
-  for(let i=30;i<55;i++)assert.equal(s.sample(wave,i*100).flag,false);
-  assert.equal(s.sample(wave,5500).flag,true);
-  assert.equal(s.sample(wave,5600).flag,false);
-  assert.equal(s.sample(new Float32Array(128),5700).loud,false);
+test("Clap is flagged without a sustained sound; the indicator holds and rearms",()=>{
+  const s=new Sound();
+  for(let i=0;i<40;i++)assert.equal(s.level(.001,.004,i*50).ready,false);
+  assert.equal(s.level(.001,.004,2000).alert,false);
+  const clap=s.level(.003,.10,2050);
+  assert.equal(clap.flag,true);assert.equal(clap.kind,"peak");
+  for(let i=42;i<=63;i++){const out=s.level(.001,.004,i*50);assert.equal(out.alert,true);assert.equal(out.flag,false);}
+  assert.equal(s.level(.001,.004,3200).alert,false);
+  assert.equal(s.level(.035,.06,3250).flag,true);
+  assert.equal(s.level(.035,.06,3300).flag,false);
+  s.pause();assert.equal(s.level(.001,.004,3350).alert,false);
+});
+test("Calibration requires one centered face and absence is explicit",()=>{
+  assert.match(calibrationHint(null,4/3,0),/Position one face/);
+  assert.match(calibrationHint([],4/3,2),/Position one face/);
+  const p=Array.from({length:478},()=>({x:.05,y:.4}));
+  assert.match(calibrationHint(p,4/3,1),/toward the center/);
+  assert.deepEqual(moduleIndicator("waiting","no-face"),{tone:"danger",label:"No face"});
+  assert.deepEqual(moduleIndicator("active","noise"),{tone:"danger",label:"Noise"});
 });
 test("Challenge requires two full blinks, requested turn and return",()=>{
   const c=new Challenge(-1);

@@ -1,11 +1,12 @@
 import {Gaze,CALIBRATION} from "./gaze.mjs";
-import {names,methods,reportOutcome,moduleIndicator,Streak,Sound,Challenge,faceMotion,faceDistance} from "./modules.mjs";
+import {names,methods,reportOutcome,moduleIndicator,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance} from "./modules.mjs";
 import {MESH,loadMesh,objectEngine,identityEngine,referenceBitmap} from "./engines.mjs";
 
 const el=id=>document.getElementById(id);
 const [video,overlay,start,stop,reset,source,placeholder,eventsList,saveReport,summary,setupNote,reference,consent,all] =
   ["camera","overlay","start","stop","reset","source","placeholder","events","export","summary","setup-note","reference","consent","all"].map(el);
 const canvas=overlay.getContext("2d");
+const guide=el("gaze-guide"),guideText=el("guide-detail"),guideProgress=el("guide-progress"),guideCount=el("guide-count");
 const ids=Object.keys(names);
 const labels={center:"Centered",left:"Looking left",right:"Looking right",up:"Looking up",down:"Looking down",
   no_face:"No face detected",iris_not_found:"Iris not detected",eyes_closed:"Eyes closed",calibrating:"Look straight ahead"};
@@ -19,7 +20,13 @@ for(const id of ids){
     badge=document.createElement("small"), detail=document.createElement("p"), samples=document.createElement("small");
   card.className="result";card.dataset.module=id;badge.className="module-indicator";
   title.textContent=names[id];header.append(title,badge);
-  card.append(header,detail,samples);el("results").append(card);cards[id]={card,badge,detail,samples};
+  card.append(header,detail,samples);
+  let meter;
+  if(id==="audio"){
+    meter=document.createElement("progress");meter.className="audio-meter";meter.max=65;meter.value=0;meter.hidden=true;
+    meter.setAttribute("aria-label","Live microphone signal");card.append(meter);
+  }
+  el("results").append(card);cards[id]={card,badge,detail,samples,meter};
 }
 let run=null,report=null;
 const selected=()=>ids.filter(id=>choice[id].checked);
@@ -40,7 +47,7 @@ all.addEventListener("click",()=>{for(const id of ids)choice[id].checked=true;up
 reference.addEventListener("change",updateSetup);
 consent.addEventListener("change",updateSetup);
 function paint(id,row){
-  const {card,badge,detail,samples}=cards[id];
+  const {card,badge,detail,samples,meter}=cards[id];
   const state=row?.state??"off";
   card.dataset.state=state;
   const indicator=moduleIndicator(state,row?.attention);
@@ -48,6 +55,10 @@ function paint(id,row){
   badge.textContent=indicator.label??stateLabels[state];
   detail.textContent=row?.detail??"Not run";
   samples.textContent=row?.samples ? row.samples+" samples analyzed" : "";
+  if(meter){
+    meter.hidden=!Number.isFinite(row?.metrics?.last_dbfs) || ["off","muted","unavailable"].includes(state);
+    if(!meter.hidden)meter.value=Math.max(0,Math.min(65,65+row.metrics.last_dbfs));
+  }
 }
 function status(r,id,state,detail,{sample=false,observed=false,metrics,attention=null}={}){
   if(run!==r)return;
@@ -74,6 +85,7 @@ function unavailable(r,id,reason){
   if(run!==r || r.rows[id].state==="unavailable")return;
   status(r,id,"unavailable",reason);
   record(r,id,"coverage",reason);
+  if(id==="gaze")guide.hidden=true;
 }
 const release=s=>s?.getTracks().forEach(t=>t.stop());
 function cutoff(p,ms,message,onLate=()=>{}){
@@ -84,6 +96,7 @@ function cutoff(p,ms,message,onLate=()=>{}){
 }
 function closeAudio(r){
   clearInterval(r.audioTimer);release(r.mic);
+  if(r.audioMeter){r.audioMeter.port.onmessage=null;r.audioMeter.disconnect();}
   r.audioContext?.close().catch(()=>{});
 }
 function stopRun(reason="Session ended"){
@@ -106,7 +119,7 @@ function stopRun(reason="Session ended"){
   r.objectWorker?.close();r.identity?.close();
   if(r.referenceDescriptor)r.referenceDescriptor.fill(0);
   release(video.srcObject);video.srcObject=null;canvas.clearRect(0,0,overlay.width,overlay.height);
-  source.textContent="Camera off";placeholder.hidden=false;
+  source.textContent="Camera off";placeholder.hidden=false;guide.hidden=true;
   setupNote.textContent="Session finished. Review each module or download the report.";
   saveReport.disabled=false;updateSetup();
 }
@@ -118,11 +131,21 @@ function draw(r){
   canvas.strokeStyle="#ffd186";canvas.lineWidth=3;
   for(const {box} of r.boxes??[])canvas.strokeRect(box.originX,box.originY,box.width,box.height);
 }
+function showGuide(r,detail){
+  guide.hidden=!r.camera?.active || !r.rows.gaze || r.rows.gaze.state==="unavailable" || r.gaze.progress>=CALIBRATION;
+  if(guide.hidden)return;
+  guideProgress.value=r.gaze.progress;
+  guideCount.textContent=r.gaze.progress+" / "+CALIBRATION;
+  guideText.textContent=detail;
+}
 function meshResult(r,result){
   if(run!==r)return;
   const now=performance.now(),pointsList=result.multiFaceLandmarks??[],p=pointsList.length===1?pointsList[0]:null;
   if(r.rows.gaze && r.rows.gaze.state!=="unavailable"){
-    const out=r.gaze.track(p,video.videoWidth,video.videoHeight),dir=out.direction,ready=r.gaze.progress===CALIBRATION;
+    const framing=r.calibrated?null:calibrationHint(p,video.videoWidth/video.videoHeight,pointsList.length);
+    const out=framing?{direction:"calibrating"}:r.gaze.track(p,video.videoWidth,video.videoHeight);
+    const dir=out.direction,ready=r.gaze.progress===CALIBRATION;
+    showGuide(r,framing??"Keep looking at the center. Hold your head steady.");
     const desc=pointsList.length>1?"More than one face":labels[dir];
     if(ready && !r.calibrated){r.calibrated=true;record(r,"gaze","info","Gaze calibration completed");}
     const measured=ready && ["center","left","right","up","down"].includes(dir) && !!p;
@@ -130,7 +153,7 @@ function meshResult(r,result){
     const warning=ready && !challengeActive && ["left","right","up","down","no_face","eyes_closed"].includes(dir);
     if(r.gazeStreak.update(warning?desc:null,now,5000,1250))record(r,"gaze","review",desc+" for at least 5 seconds");
     status(r,"gaze",ready?(measured || r.rows.gaze.observed?"active":"waiting"):"calibrating",
-      ready?desc:desc+" · "+r.gaze.progress+" / "+CALIBRATION,
+      ready?desc:(framing??"Look straight at the center")+" · "+r.gaze.progress+" / "+CALIBRATION,
       {sample:true,observed:measured,attention:r.gazeStreak.fired?"review":null,metrics:{calibration_frames:r.gaze.progress,last_direction:pointsList.length>1?"multiple_faces":dir}});
   }
   if(r.rows.liveness && !["unavailable","passed","inconclusive"].includes(r.rows.liveness.state)){
@@ -226,18 +249,23 @@ async function analyzeIdentity(r,now){
       if(run!==r || r.rows.identity.state==="unavailable" || !r.camera?.active)return;
       if(found.length!==1){
         r.distances=[];r.identityStreak.update(null,now,0,0);
-        status(r,"identity","waiting",found.length?"More than one face · comparison paused":"Waiting for one visible face",{sample:true});return;
+        const key=found.length?"multiple-faces":"no-face";
+        const detail=found.length?"More than one face · comparison paused":"No face in camera · comparison paused";
+        if(r.facePresence.update(key,now,1000,12000))record(r,"identity","review",detail);
+        status(r,"identity","waiting",detail,{sample:true,attention:key,metrics:{face_presence:key,last_comparison:null,median_distance:null}});return;
       }
+      if(r.facePresence.key && r.facePresence.fired)record(r,"identity","info","One face is visible again · comparison resumed");
+      r.facePresence.update(null,now,0,0);
       if(r.previousIdentity && now-r.previousIdentity>12000)r.distances=[];
       r.previousIdentity=now;
       r.distances.push(faceDistance(r.referenceDescriptor,found[0].descriptor));
       if(r.distances.length>3)r.distances.shift();
-      if(r.distances.length<3){status(r,"identity","waiting","Checking "+r.distances.length+" / 3",{sample:true});return;}
+      if(r.distances.length<3){status(r,"identity","waiting","Checking "+r.distances.length+" / 3",{sample:true,metrics:{face_presence:"one-face"}});return;}
       const d=[...r.distances].sort((a,b)=>a-b)[1];
       const result=d<=.55?"Reference likely matches":d>=.65?"Possible reference mismatch":"Uncertain comparison";
       if(r.identityStreak.update(d>=.65?"mismatch":null,now,2500,12000))record(r,"identity","review","Repeated possible reference mismatch");
       status(r,"identity",d>.55&&d<.65?"inconclusive":"active",result,
-        {sample:true,observed:true,attention:d>=.65?"review":null,metrics:{last_comparison:result,median_distance:+d.toFixed(3)}});
+        {sample:true,observed:true,attention:d>=.65?"review":null,metrics:{face_presence:"one-face",last_comparison:result,median_distance:+d.toFixed(3)}});
     }finally{found.forEach(x=>x.descriptor.fill(0));}
   }catch(e){console.warn("Face comparison:",e.message);r.identity?.close();unavailable(r,"identity","Face comparison stopped. Try a new session.");}
   finally{r.identityBusy=false;}
@@ -275,13 +303,14 @@ async function cameraRun(r,file){
     stream.getVideoTracks()[0].addEventListener("ended",()=>{
       if(run!==r)return;
       group.forEach(id=>{if(r.rows[id].state!=="passed")unavailable(r,id,"Camera disconnected.");});
-      source.textContent="Camera disconnected";placeholder.hidden=false;video.srcObject=null;
+      source.textContent="Camera disconnected";placeholder.hidden=false;guide.hidden=true;video.srcObject=null;
       canvas.clearRect(0,0,overlay.width,overlay.height);
     },{once:true});
     video.srcObject=stream;await cutoff(video.play(),15000,"Camera preview did not start.");
     if(run!==r)return;
     source.textContent="● Live webcam";placeholder.hidden=true;
     record(r,"system","info","Camera started");
+    showGuide(r,"Keep your face centered and eyes open.");
     group.forEach(id=>status(r,id,"starting","Loading local model…"));
     // Dedicated workers isolate the object and identity runtimes from
     // the legacy face-mesh WASM loader and keep the controls responsive.
@@ -299,26 +328,50 @@ async function audioRun(r){
     r.mic=stream;await cutoff(resumed,5000,"Microphone could not start.");
     if(run!==r)return;
     if(context.state!=="running")throw Error("Audio context suspended");
-    const track=stream.getAudioTracks()[0],analyser=context.createAnalyser();
-    analyser.fftSize=2048;context.createMediaStreamSource(stream).connect(analyser);
-    const samples=new Float32Array(analyser.fftSize),sound=new Sound();
+    const track=stream.getAudioTracks()[0],input=context.createMediaStreamSource(stream),sound=new Sound();
+    function onLevel({rms,peak,time}){
+      if(run!==r || r.rows.audio.state==="unavailable")return;
+      if(track.muted || context.state!=="running" || document.hidden){sound.pause();return;}
+      r.lastAudioAt=performance.now();
+      const out=sound.level(rms,peak,time);
+      if(out.flag)record(r,"audio","review",out.kind==="peak"?"Brief loud sound detected":"Sound above the calibrated background detected");
+      status(r,"audio",out.ready?"active":"calibrating",out.ready?
+        (out.alert?"Noise detected · ":"Sound level · ")+out.db+" dBFS":"Stay quiet · "+sound.baseline.length+" / "+sound.calibrationWindows,
+        {sample:true,observed:out.ready,attention:out.alert?"noise":null,
+         metrics:{last_dbfs:out.db,threshold_dbfs:out.thresholdDb??null}});
+    }
     track.addEventListener("ended",()=>{if(run===r){unavailable(r,"audio","Microphone disconnected.");closeAudio(r);}},{once:true});
     record(r,"audio","info","Microphone started · sound level only");
+    status(r,"audio","calibrating","Stay quiet while the microphone measures background sound.");
+    let fallback=null;
+    try{
+      await cutoff(context.audioWorklet.addModule("/static/audio-level.js"),4500,"Audio meter did not load.");
+      if(run!==r)return;
+      const node=new AudioWorkletNode(context,"exam-audio-level",{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
+      r.audioMeter=node;node.port.onmessage=({data})=>onLevel(data);
+      node.onprocessorerror=()=>{if(run===r){unavailable(r,"audio","Microphone analysis stopped.");closeAudio(r);}};
+      const silent=context.createGain();silent.gain.value=0;
+      input.connect(node).connect(silent).connect(context.destination);
+    }catch(_){
+      if(run!==r)return;
+      const analyser=context.createAnalyser();analyser.fftSize=2048;
+      const silent=context.createGain();silent.gain.value=0;
+      input.connect(analyser).connect(silent).connect(context.destination);
+      const samples=new Float32Array(analyser.fftSize);
+      fallback=()=>{analyser.getFloatTimeDomainData(samples);onLevel({...Sound.measure(samples),time:context.currentTime*1000});};
+    }
+    r.lastAudioAt=performance.now();
     r.audioTimer=setInterval(()=>{
       if(run!==r)return;
       if(track.muted || context.state!=="running" || document.hidden){
+        sound.pause();r.lastAudioAt=performance.now();
         status(r,"audio","muted","Microphone analysis paused");return;
       }
-      try{
-        analyser.getFloatTimeDomainData(samples);
-        const out=sound.sample(samples,performance.now());
-        if(out.flag)record(r,"audio","review","Sound stayed above the calibrated threshold for at least 2.5 seconds");
-        status(r,"audio",out.ready?"active":"calibrating",out.ready?
-          (out.loud?"Above threshold · ":"Sound level · ")+out.db+" dBFS":"Stay quiet · "+sound.baseline.length+" / 30",
-          {sample:true,observed:out.ready,attention:out.ready&&sound.streak.fired?"review":null,
-            metrics:{last_dbfs:out.db,threshold_dbfs:out.thresholdDb??null}});
-      }catch(_){unavailable(r,"audio","Microphone analysis stopped.");closeAudio(r);}
-    },100);
+      if(fallback)fallback();
+      if(performance.now()-r.lastAudioAt>3000){
+        unavailable(r,"audio","No microphone readings. Check your input device and start again.");closeAudio(r);
+      }
+    },50);
   }catch(e){if(run===r){unavailable(r,"audio",mediaMessage(e,"Microphone"));closeAudio(r);}}
 }
 function startRun(){
@@ -328,7 +381,7 @@ function startRun(){
     detail:"Waiting for "+(id==="audio"?"microphone":"camera")+" permission…",samples:0,observed:false,metrics:{}}]));
   const r={ids:chosen,rows,reviewCount:0,startAt:performance.now(),lastTime:-1,gaze:new Gaze(),gazeStreak:new Streak(),
     objectStreaks:Object.fromEntries([...objectFlags].map(x=>[x,new Streak()])),
-    identityStreak:new Streak(),distances:[],challenge:new Challenge(crypto.getRandomValues(new Uint8Array(1))[0]%2?1:-1)};
+    identityStreak:new Streak(),facePresence:new Streak(),distances:[],challenge:new Challenge(crypto.getRandomValues(new Uint8Array(1))[0]%2?1:-1)};
   run=r;
   report={schema_version:2,mode:"real-on-device",started:new Date().toISOString(),ended:null,modules:rows,events:[],omitted:0};
   eventsList.replaceChildren();saveReport.disabled=true;reference.value="";
@@ -352,6 +405,7 @@ reset.addEventListener("click",()=>{
   if(!run?.meshReady)return;
   run.gaze=new Gaze();run.gazeStreak=new Streak();run.calibrated=false;
   run.rows.gaze.observed=false;
+  showGuide(run,"Keep your face centered and eyes open.");
   status(run,"gaze","calibrating","Look straight ahead · 0 / "+CALIBRATION);
   record(run,"gaze","info","Gaze recalibration requested");
 });
