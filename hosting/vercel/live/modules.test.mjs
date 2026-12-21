@@ -63,3 +63,29 @@ test("Only the affected module gets an error or review label",()=>{
     assert.deepEqual(moduleIndicator(state),{tone:"normal",label:null});
   }
 });
+
+test("preview stays neutral until every enabled check has a fresh clear result",async()=>{
+  const {previewOutcome}=await import("./modules.mjs");
+  const identity={state:"active",observed:true,metrics:{last_comparison:"Reference likely matches"}};
+  const starting={state:"starting",observed:false};
+  const objects={state:"active",observed:true};
+  assert.deepEqual(previewOutcome({identity,objects:starting},{identity:100},100),{tone:"neutral",identityMatched:true});
+  assert.deepEqual(previewOutcome({identity,objects},{identity:100,objects:100},100),{tone:"clear",identityMatched:true});
+  assert.deepEqual(previewOutcome({identity,objects},{identity:100,objects:100},3400),{tone:"neutral",identityMatched:false});
+  assert.deepEqual(previewOutcome({},{},100),{tone:"neutral",identityMatched:false});
+});
+
+test("warnings and errors take priority without erasing a fresh identity match",async()=>{
+  const {previewOutcome}=await import("./modules.mjs");
+  const identity={state:"active",observed:true,metrics:{last_comparison:"Reference likely matches"}};
+  const objects={state:"active",observed:true,attention:"review"};
+  const times={identity:100,objects:100,audio:100};
+  assert.deepEqual(previewOutcome({identity,objects},times,100,true),{tone:"danger",identityMatched:true});
+  assert.deepEqual(previewOutcome({identity,objects},times,2000,false),{tone:"neutral",identityMatched:true});
+  assert.equal(previewOutcome({identity,audio:{state:"active",attention:"noise"}},times,100).tone,"danger");
+  assert.equal(previewOutcome({identity,objects:{state:"unavailable"}},times,100).tone,"danger");
+  const mismatch={...identity,metrics:{last_comparison:"Possible reference mismatch"}};
+  assert.deepEqual(previewOutcome({identity:mismatch},times,100),{tone:"danger",identityMatched:false});
+  const uncertain={...identity,state:"inconclusive"};
+  assert.deepEqual(previewOutcome({identity:uncertain},times,100),{tone:"neutral",identityMatched:false});
+});

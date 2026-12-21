@@ -55,7 +55,10 @@ media uploads. The browser cookie is short-lived simulation state, not an identi
 The hosted home page (also at `/live`) uses the visitor’s real camera or microphone. Select
 one module, make a custom selection, or use **Select all**. Agree to use the selected
 media, then choose **Start selected**. Confirmed object observations show a red
-alert and the object names on the live webcam preview. The browser analyzes one
+alert and the object names on the live webcam preview. The preview shows a
+green check for a current reference-photo match. Its border is red when an
+enabled module reports a warning or error, green when all enabled checks have
+current clear results, and neutral while a result is pending. The browser analyzes one
 camera frame at a time; it does not draw old bounding boxes over newer video.
 Face verification needs one reference photo of the
 consenting participant. Use **Stop session** and **Download JSON** for the combined report.

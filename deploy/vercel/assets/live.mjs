@@ -1,13 +1,13 @@
 import {prohibited,faceHint,objectAlertText} from "./vision.mjs";
 import {Gaze,CALIBRATION} from "./gaze.mjs";
-import {names,methods,reportOutcome,moduleIndicator,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance} from "./modules.mjs";
+import {names,methods,reportOutcome,moduleIndicator,previewOutcome,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance} from "./modules.mjs";
 import {MESH,loadMesh,objectEngine,identityEngine,referenceBitmap} from "./engines.mjs";
 
 const el=id=>document.getElementById(id);
 const [video,overlay,start,stop,reset,source,placeholder,eventsList,saveReport,summary,setupNote,reference,consent,all] =
   ["camera","overlay","start","stop","reset","source","placeholder","events","export","summary","setup-note","reference","consent","all"].map(el);
 const canvas=overlay.getContext("2d");
-const webcamPreview=el("webcam-preview"),objectAlert=el("object-alert");
+const webcamPreview=el("webcam-preview"),objectAlert=el("object-alert"),identityOk=el("identity-ok");
 const guide=el("gaze-guide"),guideText=el("guide-detail"),guideProgress=el("guide-progress"),guideCount=el("guide-count");
 const ids=Object.keys(names);
 const labels={center:"Centered",left:"Looking left",right:"Looking right",up:"Looking up",down:"Looking down",
@@ -69,7 +69,8 @@ function status(r,id,state,detail,{sample=false,observed=false,metrics,attention
   row.observed ||=observed;
   if(metrics)row.metrics={...row.metrics,...metrics};
   Object.assign(row,{state,detail,attention});
-  paint(id,row);
+  r.signalTimes[id]=performance.now();
+  paint(id,row);syncPreview(r);
 }
 function record(r,module,kind,observation){
   if(run!==r)return;
@@ -117,7 +118,7 @@ function stopRun(reason="Session ended"){
   report.result=reportOutcome(Object.values(r.rows),report.events,r.reviewCount);
   summary.textContent=report.result.label+" · "+report.result.measured+" / "+report.result.selected+" modules completed · "+report.result.review+" flagged for review";
   run=null;
-  cancelFrame(r);release(r.camera);closeAudio(r);setObjectAlert(r);
+  cancelFrame(r);clearInterval(r.previewTimer);release(r.camera);closeAudio(r);setObjectAlert(r);
   if(r.mesh){const mesh=r.mesh;Promise.resolve(r.meshJob).catch(()=>{}).then(()=>mesh.close()).catch(()=>{});}
   r.objectWorker?.close();r.identity?.close();
   if(r.referenceDescriptor)r.referenceDescriptor.fill(0);
@@ -238,14 +239,22 @@ async function initIdentity(r,file){
   }finally{if(photo){photo.width=0;photo.height=0;}}
 }
 // A preview-wide alert, not a location drawn on a newer camera frame.
+function syncPreview(r){
+  let tone="neutral",matched=false;
+  if(run===r && !document.hidden && r.ids.some(id=>id!=="audio")){
+    const result=previewOutcome(r.rows,r.signalTimes,performance.now(),!!objectAlert.textContent);
+    const watching=r.camera?.active && !video.paused && video.readyState>=2;
+    tone=watching || result.tone==="danger"?result.tone:"neutral";
+    matched=!!watching && result.identityMatched;
+  }
+  if(webcamPreview.dataset.previewTone!==tone)webcamPreview.dataset.previewTone=tone;
+  if(identityOk.hidden===matched)identityOk.hidden=!matched;
+}
 function setObjectAlert(r,text=""){
   clearTimeout(r.objectAlertTimer);
   if(objectAlert.textContent!==text)objectAlert.textContent=text;
-  if(text)webcamPreview.dataset.objectAlert="true";
-  else delete webcamPreview.dataset.objectAlert;
-  if(text){
-    r.objectAlertTimer=setTimeout(()=>{if(run===r)setObjectAlert(r);},1800);
-  }
+  if(text)r.objectAlertTimer=setTimeout(()=>{if(run===r)setObjectAlert(r);},1800);
+  syncPreview(r);
 }
 const objectFlags=new Set(prohibited);
 async function analyzeObjects(r,now){
@@ -443,10 +452,10 @@ function startRun(){
   const chosen=selected(),file=chosen.includes("identity")?reference.files[0]:null;
   const rows=Object.fromEntries(chosen.map(id=>[id,{module:id,method:methods[id],state:"waiting",
     detail:"Waiting for "+(id==="audio"?"microphone":"camera")+" permission…",samples:0,observed:false,metrics:{}}]));
-  const r={ids:chosen,rows,reviewCount:0,startAt:performance.now(),lastTime:-1,gaze:new Gaze(),gazeStreak:new Streak(),
+  const r={ids:chosen,rows,reviewCount:0,startAt:performance.now(),lastTime:-1,signalTimes:{},gaze:new Gaze(),gazeStreak:new Streak(),
     objectStreaks:Object.fromEntries([...objectFlags].map(x=>[x,new Streak()])),
     identityStreak:new Streak(),facePresence:new Streak(),distances:[],challenge:new Challenge(crypto.getRandomValues(new Uint8Array(1))[0]%2?1:-1)};
-  run=r;
+  run=r;syncPreview(r);r.previewTimer=setInterval(()=>syncPreview(r),300);
   report={schema_version:2,mode:"real-on-device",started:new Date().toISOString(),ended:null,modules:rows,events:[],omitted:0};
   eventsList.replaceChildren();saveReport.disabled=true;reference.value="";
   for(const id of ids)paint(id,rows[id]);
@@ -463,6 +472,8 @@ saveReport.addEventListener("click",()=>{
   const a=document.createElement("a");a.href=url;a.download="exam-monitor-live.json";
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
+document.addEventListener("visibilitychange",()=>{if(run){if(document.hidden)setObjectAlert(run);else syncPreview(run);}});
+video.addEventListener("pause",()=>{if(run)setObjectAlert(run);});
 start.addEventListener("click",startRun);
 stop.addEventListener("click",()=>stopRun());
 reset.addEventListener("click",()=>{

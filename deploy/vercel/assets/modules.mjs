@@ -111,3 +111,24 @@ export function moduleIndicator(state,attention){
   if(attention==="review")return {tone:"danger",label:"Review"};
   return {tone:"normal",label:null};
 }
+
+const previewMaxAge={gaze:1800,objects:2000,audio:1250,identity:3200,liveness:1800};
+
+export function previewOutcome(rows,times,now,objectWarning=false){
+  const items=Object.entries(rows);
+  const fresh=(id,row)=>row.state==="passed" || now-(times[id]??-Infinity)<previewMaxAge[id];
+  const comparison=row=>row.metrics?.last_comparison;
+  const identity=rows.identity;
+  const identityMatched=!!identity && identity.state==="active" && identity.observed
+    && !identity.attention && fresh("identity",identity)
+    && comparison(identity)==="Reference likely matches";
+  const danger=objectWarning || items.some(([id,row])=>{
+    if(row.state==="unavailable" || row.attention==="timeout")return true;
+    if(id==="objects" || !fresh(id,row))return false;
+    return moduleIndicator(row.state,row.attention).tone==="danger"
+      || (id==="identity" && row.state==="active" && comparison(row)==="Possible reference mismatch");
+  });
+  const clear=items.length>0 && items.every(([id,row])=>row.observed && !row.attention
+    && ["active","passed"].includes(row.state) && fresh(id,row) && (id!=="identity" || identityMatched));
+  return {tone:danger?"danger":clear?"clear":"neutral",identityMatched};
+}
