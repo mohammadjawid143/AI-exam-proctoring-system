@@ -45,6 +45,27 @@ publishing a package.
 GitHub Actions runs the test and exits. It is not a hosting service for this app and cannot access
 your computer's camera or microphone. To use the dashboard, start the downloaded copy locally.
 
+## Hosted FastAPI edition (Vercel)
+
+The hosted build runs the dashboard and API on Python/FastAPI, including example
+sessions, event timelines and CSV/JSON downloads. It is not a static preview.
+It has a separate, deliberately synthetic-only entry point: no web camera,
+microphone, uploads, face recognition, or local participant data on the host.
+The browser cookie is short-lived simulation state, not a ledger or an identity.
+Use the unchanged local installation for real detectors.
+
+```bash
+python scripts/build_vercel.py .vercel-stage
+cd .vercel-stage
+vercel deploy --prod
+```
+
+Sign in to Vercel for a persistent deployment. For a temporary, unlinked
+deployment, use `vercel deploy --temporary` and claim it in your account before
+it expires. To verify the deployed backend, open `/api/health` or `/docs`.
+The staging folder is generated from a small allowlist; do not deploy the
+desktop launcher or copy your reports, enrollments, model files, or credentials.
+
 ## Browser-only demo
 
 This separate build demonstrates the same review desk using anonymous synthetic events.

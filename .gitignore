@@ -157,3 +157,5 @@ dataset/
 *.hdf5
 *.npy
 *.npz
+# Generated Vercel bundle
+.vercel-stage/

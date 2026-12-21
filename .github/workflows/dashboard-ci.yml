@@ -42,6 +42,10 @@ jobs:
           python -c "import cv2, numpy"
       - name: Run dashboard and synthetic capture tests
         run: python -m unittest discover -s tests -v
+      - name: Verify hosted FastAPI build
+        run: |
+          python scripts/build_vercel.py "$RUNNER_TEMP/exam-hosted"
+          PYTHONPATH="$RUNNER_TEMP/exam-hosted" python -P hosting/vercel/test_app.py
 
   package:
     name: Verify and deliver dashboard ZIP
