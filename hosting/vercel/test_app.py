@@ -27,8 +27,11 @@ class HostedAppTest(unittest.TestCase):
             self.assertIn("default-src 'none'", live.headers["content-security-policy"])
             self.assertIn("Face verification reference", live.text)
             self.assertIn("form-action 'none'", live.headers["content-security-policy"])
-            for path in ("/static/live.css", "/static/live.mjs", "/static/gaze.mjs", "/static/engines.mjs", "/static/modules.mjs"):
+            for path in ("/static/live.css", "/static/live.mjs", "/static/gaze.mjs", "/static/engines.mjs", "/static/modules.mjs", "/static/identity-worker.js", "/static/object-worker.js"):
                 self.assertEqual(browser.get(path).status_code, 200)
+            worker_policy = browser.get("/static/identity-worker.js").headers["content-security-policy"]
+            self.assertIn("script-src blob: 'wasm-unsafe-eval'", worker_policy)
+            self.assertNotIn("@vladmandic", live.headers["content-security-policy"])
             self.assertEqual(browser.post("/live", headers=CONTROL, content=b"frame").status_code, 405)
 
     def test_real_backend_workflow_and_request_boundaries(self):

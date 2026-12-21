@@ -100,7 +100,7 @@ function stopRun(reason="Session ended"){
   run=null;
   cancelAnimationFrame(r.animation);release(r.camera);closeAudio(r);
   if(r.mesh){const mesh=r.mesh;Promise.resolve(r.meshJob).catch(()=>{}).then(()=>mesh.close()).catch(()=>{});}
-  r.objects?.close();
+  r.objectWorker?.close();r.identity?.close();
   if(r.referenceDescriptor)r.referenceDescriptor.fill(0);
   release(video.srcObject);video.srcObject=null;canvas.clearRect(0,0,overlay.width,overlay.height);
   source.textContent="Camera off";placeholder.hidden=false;
@@ -170,16 +170,19 @@ async function initMesh(r){
 async function initObjects(r){
   if(r.rows.objects?.state!=="starting")return;
   try{
-    const engine=await cutoff(objectEngine(),45000,"Object model timed out.",x=>x.close());
+    const engine=objectEngine();r.objectWorker=engine;
+    await cutoff(engine.ready,50000,"Object model timed out.");
     if(run!==r || !r.camera?.active){engine.close();return;}
     r.objects=engine;status(r,"objects","waiting","Waiting for video frames…");
-  }catch(e){console.warn("Object model:",e.message);unavailable(r,"objects","Object model did not load. Check your connection and try again.");}
+  }catch(e){r.objectWorker?.close();console.warn("Object model:",e.message);unavailable(r,"objects","Object model did not load. Check your connection and try again.");}
 }
 async function initIdentity(r,file){
   if(r.rows.identity?.state!=="starting")return;
   let photo;
   try{
-    const compare=await cutoff(identityEngine(),45000,"Face verification model did not load. Check your connection.");
+    const worker=identityEngine();r.identity=worker;
+    await cutoff(worker.ready,55000,"Face verification model did not load. Check your connection.");
+    const compare=worker.sample;
     if(run!==r || !r.camera?.active)return;
     photo=await referenceBitmap(file);
     const found=await cutoff(compare(photo),20000,"Could not analyze the reference photo.",
@@ -191,17 +194,18 @@ async function initIdentity(r,file){
     status(r,"identity","waiting","Reference ready · face the camera");
     record(r,"identity","info","Local reference loaded");
   }catch(e){
-    console.warn("Face verification:",e.message);
+    r.identity?.close();console.warn("Face verification:",e.message);
     const known=["Reference photo must show exactly one detectable face.","Use a JPEG, PNG or WebP, up to 8 MB.","Face verification model did not load. Check your connection."];
     unavailable(r,"identity",known.includes(e.message)?e.message:"Could not analyze the reference photo or load face verification.");
   }finally{if(photo){photo.width=0;photo.height=0;}}
 }
 const objectFlags=new Set(["cell phone","book","laptop"]);
-function analyzeObjects(r,now){
-  if(!r.objects || now-(r.objectAt??-10000)<750 || r.rows.objects.state==="unavailable")return;
-  r.objectAt=now;
+async function analyzeObjects(r,now){
+  if(!r.objects || r.objectsBusy || now-(r.objectAt??-10000)<750 || r.rows.objects.state==="unavailable")return;
+  r.objectAt=now;r.objectsBusy=true;
   try{
-    const det=r.objects.detectForVideo(video,now).detections;
+    const det=await cutoff(r.objects.sample(video,now),25000,"Object sample timed out.");
+    if(run!==r || r.rows.objects.state==="unavailable" || !r.camera?.active)return;
     r.boxes=det.filter(x=>x.categories?.[0]).map(x=>({label:x.categories[0].categoryName,score:x.categories[0].score,box:x.boundingBox}));
     const flags=[...new Set(r.boxes.map(x=>x.label).filter(x=>objectFlags.has(x)))].sort();
     for(const label of objectFlags){
@@ -210,31 +214,33 @@ function analyzeObjects(r,now){
     const found=[...new Set(r.boxes.map(x=>x.label))].slice(0,6);
     status(r,"objects","active",found.length?found.join(", "):"No supported objects detected in this sample",
       {sample:true,observed:true,metrics:{last_detections:r.boxes.map(({label,score})=>({label,confidence:+score.toFixed(3)}))}});
-  }catch(e){console.warn("Object inference:",e.message);unavailable(r,"objects","Object inference stopped. Try a new session.");}
+  }catch(e){console.warn("Object inference:",e.message);r.objectWorker?.close();unavailable(r,"objects","Object inference stopped. Try a new session.");}
+  finally{r.objectsBusy=false;}
 }
 async function analyzeIdentity(r,now){
   if(!r.compare || r.identityBusy || now-(r.identityAt??-10000)<1150 || r.rows.identity.state==="unavailable")return;
   r.identityAt=now;r.identityBusy=true;
   try{
-    const found=await r.compare(video);
+    const found=await cutoff(r.compare(video),35000,"Face verification timed out.",
+      rows=>rows.forEach(x=>x.descriptor.fill(0)));
     try{
       if(run!==r || r.rows.identity.state==="unavailable" || !r.camera?.active)return;
       if(found.length!==1){
         r.distances=[];r.identityStreak.update(null,now,0,0);
         status(r,"identity","waiting",found.length?"More than one face · comparison paused":"Waiting for one visible face",{sample:true});return;
       }
-      if(r.previousIdentity && now-r.previousIdentity>3500)r.distances=[];
+      if(r.previousIdentity && now-r.previousIdentity>12000)r.distances=[];
       r.previousIdentity=now;
       r.distances.push(faceDistance(r.referenceDescriptor,found[0].descriptor));
       if(r.distances.length>3)r.distances.shift();
       if(r.distances.length<3){status(r,"identity","waiting","Checking "+r.distances.length+" / 3",{sample:true});return;}
       const d=[...r.distances].sort((a,b)=>a-b)[1];
       const result=d<=.55?"Reference likely matches":d>=.65?"Possible reference mismatch":"Uncertain comparison";
-      if(r.identityStreak.update(d>=.65?"mismatch":null,now,2500,3500))record(r,"identity","review","Repeated possible reference mismatch");
+      if(r.identityStreak.update(d>=.65?"mismatch":null,now,2500,12000))record(r,"identity","review","Repeated possible reference mismatch");
       status(r,"identity",d>.55&&d<.65?"inconclusive":"active",result,
         {sample:true,observed:true,metrics:{last_comparison:result,median_distance:+d.toFixed(3)}});
     }finally{found.forEach(x=>x.descriptor.fill(0));}
-  }catch(_){unavailable(r,"identity","Face comparison stopped. Try a new session.");}
+  }catch(e){console.warn("Face comparison:",e.message);r.identity?.close();unavailable(r,"identity","Face comparison stopped. Try a new session.");}
   finally{r.identityBusy=false;}
 }
 function frame(r){
@@ -242,9 +248,10 @@ function frame(r){
   if(!document.hidden && video.readyState>=2 && video.currentTime!==r.lastTime){
     r.lastTime=video.currentTime;
     const now=performance.now();
-    analyzeObjects(r,now);void analyzeIdentity(r,now);
-    if(r.meshReady && !r.meshBusy && ((r.rows.gaze && r.rows.gaze.state!=="unavailable") || r.rows.liveness?.state==="waiting")){
-      r.meshBusy=true;
+    void analyzeObjects(r,now);
+    void analyzeIdentity(r,now);
+    if(now-(r.meshSubmitted??-10000)>=95 && r.meshReady && !r.meshBusy && ((r.rows.gaze && r.rows.gaze.state!=="unavailable") || r.rows.liveness?.state==="waiting")){
+      r.meshBusy=true;r.meshSubmitted=now;
       r.meshJob=r.mesh.send({image:video}).catch(()=>{
         r.meshReady=false;
         for(const id of ["gaze","liveness"])if(r.rows[id] && r.rows[id].state!=="passed")unavailable(r,id,"Face tracking stopped. Try a new session.");
@@ -277,10 +284,9 @@ async function cameraRun(r,file){
     source.textContent="● Live webcam";placeholder.hidden=true;
     record(r,"system","info","Camera started");
     group.forEach(id=>status(r,id,"starting","Loading local model…"));
-    // The two MediaPipe runtimes attach WASM loaders to the document. Start
-    // them in sequence so concurrent initialization cannot swap adapters.
-    void initMesh(r).then(()=>{if(run===r && r.camera.active)return initObjects(r);});
-    void initIdentity(r,file);frame(r);
+    // Dedicated workers isolate the object and identity runtimes from
+    // the legacy face-mesh WASM loader and keep the controls responsive.
+    void initMesh(r);void initObjects(r);void initIdentity(r,file);frame(r);
   }catch(e){if(run===r){release(r.camera);video.srcObject=null;group.forEach(id=>unavailable(r,id,mediaMessage(e,"Camera")));}}
 }
 async function audioRun(r){

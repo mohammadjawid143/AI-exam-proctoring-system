@@ -124,15 +124,24 @@ async def policy(request, call_next):
     if live:
         # The legacy MediaPipe WASM bindings generate adapter functions at runtime.
         # Allow this only for the isolated, upload-free webcam document.
-        cdn = ("https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/ "
-               "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/ "
-               "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/")
+        cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/"
         response.headers["Content-Security-Policy"] = (
             f"default-src 'none'; script-src 'self' 'unsafe-eval' {cdn}; "
-            f"style-src 'self'; connect-src 'self' {cdn} https://storage.googleapis.com/mediapipe-models/object_detector/ "
-            "https://huggingface.co/litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0/ https://us.aws.cdn.hf.co https://eu.aws.cdn.hf.co https://cas-bridge.xethub.hf.co; "
-            "media-src 'self' blob:; worker-src 'self' blob:; "
-            "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+            f"style-src 'self'; connect-src 'self' {cdn}; "
+            "media-src 'self' blob:; worker-src 'self'; object-src 'none'; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+    elif request.url.path == "/static/object-worker.js":
+        vision = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/"
+        response.headers["Content-Security-Policy"] = (
+            f"default-src 'none'; script-src {vision} 'unsafe-eval'; "
+            f"connect-src {vision} https://storage.googleapis.com/mediapipe-models/object_detector/ "
+            "https://huggingface.co/litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0/ "
+            "https://us.aws.cdn.hf.co https://eu.aws.cdn.hf.co https://cas-bridge.xethub.hf.co; object-src 'none'")
+    elif request.url.path == "/static/identity-worker.js":
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; script-src blob: 'wasm-unsafe-eval'; connect-src "
+            "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/ "
+            "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@4.22.0/dist/; object-src 'none'")
     elif request.url.path not in ("/docs", "/redoc"):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
