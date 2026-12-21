@@ -1,4 +1,4 @@
-import {prohibited,faceHint} from "./vision.mjs";
+import {prohibited,faceHint,PhoneOverlay} from "./vision.mjs";
 import {Gaze,CALIBRATION} from "./gaze.mjs";
 import {names,methods,reportOutcome,moduleIndicator,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance} from "./modules.mjs";
 import {MESH,loadMesh,objectEngine,identityEngine,referenceBitmap} from "./engines.mjs";
@@ -130,10 +130,10 @@ function draw(r){
   canvas.clearRect(0,0,w,h);
   const now=performance.now();
   canvas.lineWidth=Math.max(2,w/300);
-  if(now-r.objectsCaptured<2000 && r.rows.objects?.state!=="unavailable"){
-    for(const {box,label,score} of r.boxes??[]){
-      if(label==="person")continue;
-      canvas.strokeStyle=r.objectStreaks[label]?.fired?"#ff788b":"#ffd186";
+  if(r.rows.objects && r.rows.objects.state!=="unavailable"){
+    const other=now-r.objectsCaptured<2000?r.boxes.filter(({label})=>label!=="person" && label!=="cell phone"):[];
+    for(const {box,label,score,confirmed=r.objectStreaks[label]?.fired} of [...other,...r.phoneOverlay.visible(now)]){
+      canvas.strokeStyle=confirmed?"#ff788b":"#ffd186";
       canvas.strokeRect(box.x*w,box.y*h,box.w*w,box.h*h);
       // The video and canvas are mirrored in CSS. Flip just the text back.
       canvas.save();canvas.translate(w,0);canvas.scale(-1,1);
@@ -266,6 +266,7 @@ async function analyzeObjects(r,now){
     for(const label of objectFlags){
       if(r.objectStreaks[label].update(flags.includes(label)?label:null,now,450,2000))record(r,"objects","review","Model detected "+label+" in consecutive samples");
     }
+    r.phoneOverlay.update(det,now,performance.now(),r.objectStreaks["cell phone"].fired);
     const found=[...new Set(r.boxes.map(x=>x.label))].slice(0,6);
     status(r,"objects","active",found.length?found.join(", "):"No supported objects detected in this sample",
       {sample:true,observed:true,attention:flags.some(label=>r.objectStreaks[label].fired)?"review":null,
@@ -431,7 +432,7 @@ function startRun(){
   const rows=Object.fromEntries(chosen.map(id=>[id,{module:id,method:methods[id],state:"waiting",
     detail:"Waiting for "+(id==="audio"?"microphone":"camera")+" permission…",samples:0,observed:false,metrics:{}}]));
   const r={ids:chosen,rows,reviewCount:0,startAt:performance.now(),lastTime:-1,gaze:new Gaze(),gazeStreak:new Streak(),
-    objectStreaks:Object.fromEntries([...objectFlags].map(x=>[x,new Streak()])),
+    phoneOverlay:new PhoneOverlay(),objectStreaks:Object.fromEntries([...objectFlags].map(x=>[x,new Streak()])),
     identityStreak:new Streak(),facePresence:new Streak(),distances:[],challenge:new Challenge(crypto.getRandomValues(new Uint8Array(1))[0]%2?1:-1)};
   run=r;
   report={schema_version:2,mode:"real-on-device",started:new Date().toISOString(),ended:null,modules:rows,events:[],omitted:0};

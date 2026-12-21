@@ -42,3 +42,67 @@ export function faceHint({x,y,w,h},reference=false){
     return "Move your face toward the center of the frame.";
   return null;
 }
+
+// Display-only phone tracks. They never supply detections to the report or
+// confirm a review flag. One missed sample may leave a short-lived outline.
+const coords=["x","y","w","h"];
+function overlap(a,b){
+  const w=Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x));
+  const h=Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));
+  return w*h/(a.w*a.h+b.w*b.h-w*h);
+}
+function steadyBox(a,b){
+  // Ignore small edge shifts (including a few pixels of quantization noise).
+  const quiet=(key,extent)=>Math.abs(a[key]-b[key])<=Math.max(.004,.07*extent);
+  return quiet("x",a.w) && quiet("w",a.w) && quiet("y",a.h) && quiet("h",a.h);
+}
+export class PhoneOverlay {
+  tracks=[];
+  #prune(now){
+    this.tracks=this.tracks.filter(t=>t.misses<2 && now-t.received<1800 && now-t.captured<2650);
+  }
+  #advance(t,now){
+    const blend=1-Math.exp(-Math.max(0,now-t.painted)/65);
+    for(const key of coords)t.box[key]+=(t.target[key]-t.box[key])*blend;
+    t.painted=now;
+  }
+  update(detections,captured,received,confirmed){
+    this.#prune(received);
+    const phones=detections.filter(d=>d.label==="cell phone");
+    const pairs=[];
+    this.tracks.forEach((t,i)=>phones.forEach(({box},j)=>{
+      const iou=overlap(t.measured,box);
+      if(iou>=.22)pairs.push({i,j,iou});
+    }));
+    pairs.sort((a,b)=>b.iou-a.iou);
+    const usedTracks=new Set(),usedPhones=new Set();
+    for(const {i,j} of pairs){
+      if(usedTracks.has(i) || usedPhones.has(j))continue;
+      usedTracks.add(i);usedPhones.add(j);
+      const t=this.tracks[i],{box,score}=phones[j];
+      this.#advance(t,received);
+      if(!steadyBox(t.target,box))t.target={...box};
+      Object.assign(t,{measured:box,score,captured,received,misses:0,confirmed:t.confirmed||confirmed});
+    }
+    const newPhone=usedPhones.size<phones.length;
+    for(let i=0;i<this.tracks.length;i++)if(!usedTracks.has(i)){
+      // If a phone appears elsewhere, favor its new outline over a stale
+      // duplicate (a fast movement can make the two boxes disjoint).
+      this.tracks[i].misses+=newPhone?2:1;
+    }
+    phones.forEach(({box,score},j)=>{
+      if(!usedPhones.has(j))this.tracks.push({
+        box:{...box},target:{...box},measured:box,score,captured,received,
+        painted:received,misses:0,confirmed:false,
+      });
+    });
+    this.#prune(received);
+  }
+  visible(now){
+    this.#prune(now);
+    return this.tracks.map(t=>{
+      this.#advance(t,now);
+      return {label:"cell phone",box:t.box,score:t.score,confirmed:t.confirmed};
+    });
+  }
+}
