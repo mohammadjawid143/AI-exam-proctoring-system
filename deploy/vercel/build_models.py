@@ -1,4 +1,4 @@
-"""Fetch the pinned browser model assets into Vercel's static CDN directory.
+"""Fetch the pinned browser model assets into the hosted bundle.
 
 Run during deployment, never in response to a visitor request. No participant
 photo, frame, audio, or data is handled by this script or directory.
@@ -9,7 +9,7 @@ from pathlib import Path
 from time import sleep
 from urllib.request import Request, urlopen
 
-PUBLIC = Path(__file__).resolve().parent / "public" / "model-assets" / "v1"
+PUBLIC = Path(__file__).resolve().parent / "model_assets" / "v1"
 SOURCES = {
     "ort": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.2/dist/",
     "face": "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/",

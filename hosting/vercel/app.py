@@ -6,7 +6,6 @@ or an evidence record. The API does not receive media. The separate live page pr
 import csv
 import io
 import json
-import os
 import re
 import time
 from datetime import datetime, timezone
@@ -25,10 +24,11 @@ TTL = 3600
 SID = re.compile(r"[a-f0-9]{32}")
 app = FastAPI(title="Exam Monitor · Hosted FastAPI", version="1.0")
 app.mount("/static", StaticFiles(directory=ROOT), name="static")
-# Vercel serves public assets directly; only the staged local server mounts them.
-LOCAL_MODELS = ROOT.parent / "public" / "model-assets"
-if not os.environ.get("VERCEL") and LOCAL_MODELS.is_dir():
-    app.mount("/model-assets", StaticFiles(directory=LOCAL_MODELS), name="local_models")
+# Files downloaded during the build. StaticFiles streams these read-only
+# files without a visitor-time CDN fetch, and handles byte-range requests.
+MODEL_ASSETS = ROOT.parent / "model_assets"
+if MODEL_ASSETS.is_dir():
+    app.mount("/model-assets", StaticFiles(directory=MODEL_ASSETS), name="model_assets")
 SAMPLES = [
     (3, "objects", "OBJECT_WARNING", "Simulated phone-like object in the workspace."),
     (6, "audio", "AUDIO_WARNING", "Simulated background sound above the demo threshold."),
@@ -121,7 +121,10 @@ async def policy(request, call_next):
                 origin is not None and origin not in {f"https://{request.url.netloc}", f"http://{request.url.netloc}"}):
             return JSONResponse({"detail": "Use the hosted dashboard to control the sample."}, status_code=403)
     response = await call_next(request)
-    response.headers["Cache-Control"] = "no-store"
+    if request.url.path.startswith("/model-assets/v1/") and response.status_code in (200, 206, 304):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    else:
+        response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     live = request.url.path in ("/", "/live")
     response.headers["Permissions-Policy"] = "camera=(self), microphone=(self)" if live else "camera=(), microphone=()"

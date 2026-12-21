@@ -67,8 +67,8 @@ consenting participant. Use **Stop session** and **Download JSON** for the combi
 
 The browser downloads pinned object and identity models and their WASM runtimes from
 the same Vercel site (under `/model-assets/v1/`). Vercel runs `python build_models.py`
-at build time to verify and publish those files via its static CDN, not through
-the FastAPI function. For a local hosted-build test, run that script from the
+at build time to verify those files. FastAPI streams the versioned files
+from the built deployment; it does not contact the upstream model hosts at runtime. For a local hosted-build test, run that script from the
 staging directory before starting Uvicorn. The MediaPipe gaze module still
 fetches its own pinned assets separately.
 The app does not upload or record camera frames,

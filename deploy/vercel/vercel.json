@@ -3,19 +3,7 @@
   "framework": "fastapi",
   "functions": {
     "app.py": {
-      "includeFiles": "assets/**",
-      "excludeFiles": "public/**"
+      "includeFiles": "{assets,model_assets}/**"
     }
-  },
-  "headers": [
-    {
-      "source": "/model-assets/v1/:path*",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=31536000, immutable"
-        }
-      ]
-    }
-  ]
+  }
 }

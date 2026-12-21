@@ -43,14 +43,10 @@ deps = [line.strip() for line in (repo / "requirements-web.txt").read_text().spl
     f'dependencies = {json.dumps(deps)}\n'
     '\n[tool.vercel.scripts]\nbuild = "python build_models.py"\n'
 )
-(out / ".gitignore").write_text("/public/model-assets/\n")
+(out / ".gitignore").write_text("/model_assets/\n")
 (out / ".python-version").write_text("3.12\n")
 (out / "vercel.json").write_text(json.dumps({
     "$schema": "https://openapi.vercel.sh/vercel.json",
     "framework": "fastapi",
-    "functions": {"app.py": {"includeFiles": "assets/**", "excludeFiles": "public/**"}},
-    "headers": [{
-        "source": "/model-assets/v1/:path*",
-        "headers": [{"key": "Cache-Control", "value": "public, max-age=31536000, immutable"}],
-    }],
+    "functions": {"app.py": {"includeFiles": "{assets,model_assets}/**"}},
 }, indent=2) + "\n")
