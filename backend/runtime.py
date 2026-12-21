@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 BASE = Path(__file__).resolve().parent.parent
-ROOT = BASE / "reports" / "web"
+ROOT = Path(os.environ["PROCTOR_REPORT_ROOT"]).resolve() if "PROCTOR_REPORT_ROOT" in os.environ else BASE / "reports" / "web"
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 SID = re.compile(r"[0-9a-f]{32}")
 IMAGE = re.compile(r"[A-Za-z0-9_-]{1,120}\.jpg")

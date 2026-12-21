@@ -1,0 +1,87 @@
+name: Dashboard CI and package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dashboard-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            requirements-web.txt
+            requirements-test.txt
+            requirements-camera.txt
+      - name: Install web/test and camera adapter dependencies
+        run: |
+          python -m pip install -r requirements-test.txt -r requirements-camera.txt
+          python -m pip check
+          python -c "import cv2, numpy"
+      - name: Run dashboard and synthetic capture tests
+        run: python -m unittest discover -s tests -v
+
+  package:
+    name: Verify and deliver dashboard ZIP
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements-web.txt
+      - name: Build archive from committed files
+        run: |
+          mkdir -p dist
+          git archive --format=zip --prefix=AI-Exam-Proctoring/ --output=dist/AI-Exam-Proctoring.zip HEAD
+          unzip -q dist/AI-Exam-Proctoring.zip -d "$RUNNER_TEMP/dashboard"
+      - name: Install and exercise the clean extracted copy (no camera or AI models)
+        run: |
+          python -m venv "$RUNNER_TEMP/dashboard-venv"
+          PY="$RUNNER_TEMP/dashboard-venv/bin/python"
+          cd "$RUNNER_TEMP/dashboard/AI-Exam-Proctoring"
+          "$PY" -m pip install -r requirements-web.txt
+          "$PY" -m pip check
+          "$PY" scripts/smoke_dashboard.py --output "$GITHUB_WORKSPACE/dist/demo"
+      - name: Upload verified dashboard ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-Exam-Proctoring
+          path: dist/AI-Exam-Proctoring.zip
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload synthetic sample reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-demo-reports
+          path: dist/demo/
+          if-no-files-found: error
+          retention-days: 30

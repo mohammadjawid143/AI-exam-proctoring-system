@@ -30,6 +30,21 @@ python3 -m venv .venv
 
 Open **http://127.0.0.1:8000** and click **Start demo**. A synthetic object flag appears after about five seconds, then audio and gaze examples follow. End the session to explore its persisted timeline, filter flags, and download CSV or JSON. Keep the terminal running. If port 8000 is busy, run with `--port 8010` and open the corresponding loopback URL.
 
+## GitHub Actions: run, test and download
+
+Open [Actions → Dashboard CI and package](https://github.com/mohammadjawid143/AI-exam-proctoring-system/actions/workflows/dashboard-ci.yml), choose
+**Run workflow** on `main` (repository write access required), and wait for the jobs to pass.
+Pushes to `main` run the same pipeline automatically; pull requests run the tests without
+publishing a package.
+
+- **AI-Exam-Proctoring** contains `AI-Exam-Proctoring.zip`. Download the artifact, extract it,
+  and if you see a ZIP inside it, extract that one too. Then follow **Run after downloading** above.
+- **synthetic-demo-reports** contains sample CSV and JSON downloaded from a real FastAPI process
+  started from a fresh extraction of that ZIP. The reports contain only synthetic CI data.
+
+GitHub Actions runs the test and exits. It is not a hosting service for this app and cannot access
+your computer's camera or microphone. To use the dashboard, start the downloaded copy locally.
+
 ## Monitor a real local camera
 
 1. Install `requirements-camera.txt` with the same virtual environment Python (in addition to the web dependencies). This gives you camera preview without the optional AI stack.
