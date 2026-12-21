@@ -71,6 +71,19 @@ jobs:
           "$PY" -m pip install -r requirements-web.txt
           "$PY" -m pip check
           "$PY" scripts/smoke_dashboard.py --output "$GITHUB_WORKSPACE/dist/demo"
+      - name: Verify and build the browser-only demo
+        run: |
+          node --test demo/engine.test.cjs
+          python demo/build.py dist/online-demo
+          node --check dist/online-demo/app.js
+          node --check dist/online-demo/engine.js
+      - name: Upload standalone browser demo
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-only-demo
+          path: dist/online-demo/
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload verified dashboard ZIP
         uses: actions/upload-artifact@v4
         with:

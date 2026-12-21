@@ -45,6 +45,20 @@ publishing a package.
 GitHub Actions runs the test and exits. It is not a hosting service for this app and cannot access
 your computer's camera or microphone. To use the dashboard, start the downloaded copy locally.
 
+## Browser-only demo
+
+This separate build demonstrates the same review desk using anonymous synthetic events.
+It has no backend, recording permissions, or participant data; refreshing discards the
+tab's sample sessions. For real monitoring use the local FastAPI setup above.
+
+```bash
+python demo/build.py demo-dist
+```
+
+Open `demo-dist/index.html` in a browser, or serve that directory with a static host.
+Click **Start demo**, wait for the example flags, then select **End active session**.
+Filter the timeline and use **CSV** or **JSON** to download a sample report.
+
 ## Monitor a real local camera
 
 1. Install `requirements-camera.txt` with the same virtual environment Python (in addition to the web dependencies). This gives you camera preview without the optional AI stack.
