@@ -81,3 +81,10 @@ export function faceDistance(a,b){
   if(!Number.isFinite(d))throw Error("Invalid face descriptor");
   return d;
 }
+
+export function moduleIndicator(state,attention){
+  if(state==="unavailable")return {tone:"danger",label:"Error"};
+  if(attention==="timeout")return {tone:"danger",label:"Timed out"};
+  if(attention==="review")return {tone:"danger",label:"Review"};
+  return {tone:"normal",label:null};
+}

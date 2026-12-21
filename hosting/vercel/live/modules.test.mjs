@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {Challenge,Sound,Streak,faceDistance,reportOutcome} from "./modules.mjs";
+import {Challenge,Sound,Streak,faceDistance,reportOutcome,moduleIndicator} from "./modules.mjs";
 test("A sustained observation requires consecutive samples and fires once",()=>{
   const s=new Streak();
   assert.equal(s.update("phone",0,1200,900),false);
@@ -41,4 +41,13 @@ test("One-to-one vector comparison checks correct descriptor size and finite dat
   const a=new Float32Array(128),b=new Float32Array(128);b[0]=.5;
   assert.equal(faceDistance(a,b),.5);assert.throws(()=>faceDistance(a,[]));b[0]=NaN;
   assert.throws(()=>faceDistance(a,b));
+});
+
+test("Only the affected module gets an error or review label",()=>{
+  assert.deepEqual(moduleIndicator("unavailable"),{tone:"danger",label:"Error"});
+  assert.deepEqual(moduleIndicator("active","review"),{tone:"danger",label:"Review"});
+  assert.deepEqual(moduleIndicator("inconclusive","timeout"),{tone:"danger",label:"Timed out"});
+  for(const state of ["waiting","off","starting","calibrating","active","passed","muted","inconclusive"]){
+    assert.deepEqual(moduleIndicator(state),{tone:"normal",label:null});
+  }
 });

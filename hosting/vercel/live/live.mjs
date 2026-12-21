@@ -1,5 +1,5 @@
 import {Gaze,CALIBRATION} from "./gaze.mjs";
-import {names,methods,reportOutcome,Streak,Sound,Challenge,faceMotion,faceDistance} from "./modules.mjs";
+import {names,methods,reportOutcome,moduleIndicator,Streak,Sound,Challenge,faceMotion,faceDistance} from "./modules.mjs";
 import {MESH,loadMesh,objectEngine,identityEngine,referenceBitmap} from "./engines.mjs";
 
 const el=id=>document.getElementById(id);
@@ -17,7 +17,8 @@ for(const id of ids){
   input.addEventListener("change",updateSetup);
   const card=document.createElement("section"), header=document.createElement("header"), title=document.createElement("h3"),
     badge=document.createElement("small"), detail=document.createElement("p"), samples=document.createElement("small");
-  card.className="result";title.textContent=names[id];header.append(title,badge);
+  card.className="result";card.dataset.module=id;badge.className="module-indicator";
+  title.textContent=names[id];header.append(title,badge);
   card.append(header,detail,samples);el("results").append(card);cards[id]={card,badge,detail,samples};
 }
 let run=null,report=null;
@@ -42,17 +43,19 @@ function paint(id,row){
   const {card,badge,detail,samples}=cards[id];
   const state=row?.state??"off";
   card.dataset.state=state;
-  badge.textContent=stateLabels[state];
+  const indicator=moduleIndicator(state,row?.attention);
+  card.dataset.attention=indicator.tone;
+  badge.textContent=indicator.label??stateLabels[state];
   detail.textContent=row?.detail??"Not run";
   samples.textContent=row?.samples ? row.samples+" samples analyzed" : "";
 }
-function status(r,id,state,detail,{sample=false,observed=false,metrics}={}){
+function status(r,id,state,detail,{sample=false,observed=false,metrics,attention=null}={}){
   if(run!==r)return;
   const row=r.rows[id];
   if(sample)row.samples++;
   row.observed ||=observed;
   if(metrics)row.metrics={...row.metrics,...metrics};
-  Object.assign(row,{state,detail});
+  Object.assign(row,{state,detail,attention});
   paint(id,row);
 }
 function record(r,module,kind,observation){
@@ -111,10 +114,6 @@ function draw(r){
   const w=video.videoWidth,h=video.videoHeight;
   if(overlay.width!==w)overlay.width=w;if(overlay.height!==h)overlay.height=h;
   canvas.clearRect(0,0,w,h);
-  if(r.points?.length>=478 && performance.now()-(r.meshAt??0)<1400 && r.rows.gaze?.state!=="unavailable" && r.rows.gaze){
-    canvas.fillStyle="#85ffd0";
-    for(const i of [468,473]){canvas.beginPath();canvas.arc(r.points[i].x*w,r.points[i].y*h,4,0,2*Math.PI);canvas.fill();}
-  }
   if(performance.now()-(r.objectAt??-10000)>1500 || r.rows.objects?.state==="unavailable")return;
   canvas.strokeStyle="#ffd186";canvas.lineWidth=3;
   for(const {box} of r.boxes??[])canvas.strokeRect(box.originX,box.originY,box.width,box.height);
@@ -122,7 +121,6 @@ function draw(r){
 function meshResult(r,result){
   if(run!==r)return;
   const now=performance.now(),pointsList=result.multiFaceLandmarks??[],p=pointsList.length===1?pointsList[0]:null;
-  r.points=p;r.meshAt=now;
   if(r.rows.gaze && r.rows.gaze.state!=="unavailable"){
     const out=r.gaze.track(p,video.videoWidth,video.videoHeight),dir=out.direction,ready=r.gaze.progress===CALIBRATION;
     const desc=pointsList.length>1?"More than one face":labels[dir];
@@ -133,7 +131,7 @@ function meshResult(r,result){
     if(r.gazeStreak.update(warning?desc:null,now,5000,1250))record(r,"gaze","review",desc+" for at least 5 seconds");
     status(r,"gaze",ready?(measured || r.rows.gaze.observed?"active":"waiting"):"calibrating",
       ready?desc:desc+" · "+r.gaze.progress+" / "+CALIBRATION,
-      {sample:true,observed:measured,metrics:{calibration_frames:r.gaze.progress,last_direction:pointsList.length>1?"multiple_faces":dir}});
+      {sample:true,observed:measured,attention:r.gazeStreak.fired?"review":null,metrics:{calibration_frames:r.gaze.progress,last_direction:pointsList.length>1?"multiple_faces":dir}});
   }
   if(r.rows.liveness && !["unavailable","passed","inconclusive"].includes(r.rows.liveness.state)){
     if(r.rows.gaze && r.rows.gaze.state!=="unavailable" && !r.calibrated){
@@ -148,7 +146,7 @@ function meshResult(r,result){
     if(step==="inconclusive")record(r,"liveness","coverage",hint[step]);
     const waiting=step!=="passed" && step!=="inconclusive";
     status(r,"liveness",waiting?"waiting":step,waiting&&!p?"Keep exactly one face in view":hint[step],
-      {sample:true,observed:step==="passed",metrics:{challenge_step:step,blinks:q.blinks}});
+      {sample:true,observed:step==="passed",attention:step==="inconclusive"?"timeout":null,metrics:{challenge_step:step,blinks:q.blinks}});
   }
 }
 async function initMesh(r){
@@ -213,7 +211,8 @@ async function analyzeObjects(r,now){
     }
     const found=[...new Set(r.boxes.map(x=>x.label))].slice(0,6);
     status(r,"objects","active",found.length?found.join(", "):"No supported objects detected in this sample",
-      {sample:true,observed:true,metrics:{last_detections:r.boxes.map(({label,score})=>({label,confidence:+score.toFixed(3)}))}});
+      {sample:true,observed:true,attention:flags.some(label=>r.objectStreaks[label].fired)?"review":null,
+        metrics:{last_detections:r.boxes.map(({label,score})=>({label,confidence:+score.toFixed(3)}))}});
   }catch(e){console.warn("Object inference:",e.message);r.objectWorker?.close();unavailable(r,"objects","Object inference stopped. Try a new session.");}
   finally{r.objectsBusy=false;}
 }
@@ -238,7 +237,7 @@ async function analyzeIdentity(r,now){
       const result=d<=.55?"Reference likely matches":d>=.65?"Possible reference mismatch":"Uncertain comparison";
       if(r.identityStreak.update(d>=.65?"mismatch":null,now,2500,12000))record(r,"identity","review","Repeated possible reference mismatch");
       status(r,"identity",d>.55&&d<.65?"inconclusive":"active",result,
-        {sample:true,observed:true,metrics:{last_comparison:result,median_distance:+d.toFixed(3)}});
+        {sample:true,observed:true,attention:d>=.65?"review":null,metrics:{last_comparison:result,median_distance:+d.toFixed(3)}});
     }finally{found.forEach(x=>x.descriptor.fill(0));}
   }catch(e){console.warn("Face comparison:",e.message);r.identity?.close();unavailable(r,"identity","Face comparison stopped. Try a new session.");}
   finally{r.identityBusy=false;}
@@ -316,7 +315,8 @@ async function audioRun(r){
         if(out.flag)record(r,"audio","review","Sound stayed above the calibrated threshold for at least 2.5 seconds");
         status(r,"audio",out.ready?"active":"calibrating",out.ready?
           (out.loud?"Above threshold · ":"Sound level · ")+out.db+" dBFS":"Stay quiet · "+sound.baseline.length+" / 30",
-          {sample:true,observed:out.ready,metrics:{last_dbfs:out.db,threshold_dbfs:out.thresholdDb??null}});
+          {sample:true,observed:out.ready,attention:out.ready&&sound.streak.fired?"review":null,
+            metrics:{last_dbfs:out.db,threshold_dbfs:out.thresholdDb??null}});
       }catch(_){unavailable(r,"audio","Microphone analysis stopped.");closeAudio(r);}
     },100);
   }catch(e){if(run===r){unavailable(r,"audio",mediaMessage(e,"Microphone"));closeAudio(r);}}
