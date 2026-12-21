@@ -69,10 +69,10 @@ test("preview stays neutral until every enabled check has a fresh clear result",
   const identity={state:"active",observed:true,metrics:{last_comparison:"Reference likely matches"}};
   const starting={state:"starting",observed:false};
   const objects={state:"active",observed:true};
-  assert.deepEqual(previewOutcome({identity,objects:starting},{identity:100},100),{tone:"neutral",identityMatched:true});
-  assert.deepEqual(previewOutcome({identity,objects},{identity:100,objects:100},100),{tone:"clear",identityMatched:true});
-  assert.deepEqual(previewOutcome({identity,objects},{identity:100,objects:100},3400),{tone:"neutral",identityMatched:false});
-  assert.deepEqual(previewOutcome({},{},100),{tone:"neutral",identityMatched:false});
+  assert.deepEqual(previewOutcome({identity,objects:starting},{identity:100},100),{tone:"neutral",identityMatched:true,identityFailure:null});
+  assert.deepEqual(previewOutcome({identity,objects},{identity:100,objects:100},100),{tone:"clear",identityMatched:true,identityFailure:null});
+  assert.deepEqual(previewOutcome({identity,objects},{identity:100,objects:100},3400),{tone:"neutral",identityMatched:false,identityFailure:null});
+  assert.deepEqual(previewOutcome({},{},100),{tone:"neutral",identityMatched:false,identityFailure:null});
 });
 
 test("warnings and errors take priority without erasing a fresh identity match",async()=>{
@@ -80,12 +80,15 @@ test("warnings and errors take priority without erasing a fresh identity match",
   const identity={state:"active",observed:true,metrics:{last_comparison:"Reference likely matches"}};
   const objects={state:"active",observed:true,attention:"review"};
   const times={identity:100,objects:100,audio:100};
-  assert.deepEqual(previewOutcome({identity,objects},times,100,true),{tone:"danger",identityMatched:true});
-  assert.deepEqual(previewOutcome({identity,objects},times,2000,false),{tone:"neutral",identityMatched:true});
+  assert.deepEqual(previewOutcome({identity,objects},times,100,true),{tone:"danger",identityMatched:true,identityFailure:null});
+  assert.deepEqual(previewOutcome({identity,objects},times,2000,false),{tone:"neutral",identityMatched:true,identityFailure:null});
   assert.equal(previewOutcome({identity,audio:{state:"active",attention:"noise"}},times,100).tone,"danger");
   assert.equal(previewOutcome({identity,objects:{state:"unavailable"}},times,100).tone,"danger");
   const mismatch={...identity,metrics:{last_comparison:"Possible reference mismatch"}};
-  assert.deepEqual(previewOutcome({identity:mismatch},times,100),{tone:"danger",identityMatched:false});
+  assert.deepEqual(previewOutcome({identity:mismatch},times,100),{tone:"danger",identityMatched:false,identityFailure:"Possible reference mismatch"});
+  assert.equal(previewOutcome({identity:{state:"unavailable"}},times,10000).identityFailure,"Face verification unavailable");
+  assert.equal(previewOutcome({identity:{state:"waiting",attention:"no-face"}},times,100).identityFailure,"No face found");
+  assert.equal(previewOutcome({identity:{state:"starting"}},times,100).identityFailure,null);
   const uncertain={...identity,state:"inconclusive"};
-  assert.deepEqual(previewOutcome({identity:uncertain},times,100),{tone:"neutral",identityMatched:false});
+  assert.deepEqual(previewOutcome({identity:uncertain},times,100),{tone:"danger",identityMatched:false,identityFailure:"Face verification inconclusive"});
 });

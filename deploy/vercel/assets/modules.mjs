@@ -122,13 +122,21 @@ export function previewOutcome(rows,times,now,objectWarning=false){
   const identityMatched=!!identity && identity.state==="active" && identity.observed
     && !identity.attention && fresh("identity",identity)
     && comparison(identity)==="Reference likely matches";
-  const danger=objectWarning || items.some(([id,row])=>{
+  let identityFailure=null;
+  if(identity?.state==="unavailable")identityFailure="Face verification unavailable";
+  else if(identity && fresh("identity",identity)){
+    if(identity.attention==="no-face")identityFailure="No face found";
+    else if(identity.attention==="multiple-faces")identityFailure="More than one face";
+    else if(identity.state==="active" && comparison(identity)==="Possible reference mismatch")
+      identityFailure="Possible reference mismatch";
+    else if(identity.state==="inconclusive")identityFailure="Face verification inconclusive";
+  }
+  const danger=!!identityFailure || objectWarning || items.some(([id,row])=>{
     if(row.state==="unavailable" || row.attention==="timeout")return true;
     if(id==="objects" || !fresh(id,row))return false;
-    return moduleIndicator(row.state,row.attention).tone==="danger"
-      || (id==="identity" && row.state==="active" && comparison(row)==="Possible reference mismatch");
+    return moduleIndicator(row.state,row.attention).tone==="danger";
   });
   const clear=items.length>0 && items.every(([id,row])=>row.observed && !row.attention
     && ["active","passed"].includes(row.state) && fresh(id,row) && (id!=="identity" || identityMatched));
-  return {tone:danger?"danger":clear?"clear":"neutral",identityMatched};
+  return {tone:danger?"danger":clear?"clear":"neutral",identityMatched,identityFailure};
 }

@@ -7,7 +7,7 @@ const el=id=>document.getElementById(id);
 const [video,overlay,start,stop,reset,source,placeholder,eventsList,saveReport,summary,setupNote,reference,consent,all] =
   ["camera","overlay","start","stop","reset","source","placeholder","events","export","summary","setup-note","reference","consent","all"].map(el);
 const canvas=overlay.getContext("2d");
-const webcamPreview=el("webcam-preview"),objectAlert=el("object-alert"),identityOk=el("identity-ok");
+const webcamPreview=el("webcam-preview"),objectAlert=el("object-alert"),identityOk=el("identity-ok"),identityFailed=el("identity-failed");
 const guide=el("gaze-guide"),guideText=el("guide-detail"),guideProgress=el("guide-progress"),guideCount=el("guide-count");
 const ids=Object.keys(names);
 const labels={center:"Centered",left:"Looking left",right:"Looking right",up:"Looking up",down:"Looking down",
@@ -240,15 +240,20 @@ async function initIdentity(r,file){
 }
 // A preview-wide alert, not a location drawn on a newer camera frame.
 function syncPreview(r){
-  let tone="neutral",matched=false;
+  let tone="neutral",matched=false,failure=null;
   if(run===r && !document.hidden && r.ids.some(id=>id!=="audio")){
     const result=previewOutcome(r.rows,r.signalTimes,performance.now(),!!objectAlert.textContent);
     const watching=r.camera?.active && !video.paused && video.readyState>=2;
     tone=watching || result.tone==="danger"?result.tone:"neutral";
     matched=!!watching && result.identityMatched;
+    failure=result.identityFailure;
   }
   if(webcamPreview.dataset.previewTone!==tone)webcamPreview.dataset.previewTone=tone;
   if(identityOk.hidden===matched)identityOk.hidden=!matched;
+  if(identityFailed.hidden===!!failure)identityFailed.hidden=!failure;
+  if(failure && identityFailed.title!==failure){
+    identityFailed.title=failure;identityFailed.setAttribute("aria-label",failure);
+  }
 }
 function setObjectAlert(r,text=""){
   clearTimeout(r.objectAlertTimer);
