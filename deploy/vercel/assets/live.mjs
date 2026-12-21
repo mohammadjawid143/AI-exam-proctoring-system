@@ -218,14 +218,15 @@ async function initObjects(r){
     await cutoff(engine.ready,115000,"Object model timed out.");
     if(run!==r || !r.camera?.active){engine.close();return;}
     r.objects=engine;status(r,"objects","waiting","Waiting for video frames…");
-  }catch(e){r.objectWorker?.close();console.warn("Object model:",e.message);unavailable(r,"objects","Object model did not load. Check your connection and try again.");}
+  }catch(e){r.objectWorker?.close();console.warn("Object model:",e.message);unavailable(r,"objects","Object model did not load. Reload this page to try again.");}
 }
 async function initIdentity(r,file){
   if(r.rows.identity?.state!=="starting")return;
-  let photo;
+  let photo,modelReady=false;
   try{
     const worker=identityEngine();r.identity=worker;
-    await cutoff(worker.ready,55000,"Face verification model did not load. Check your connection.");
+    await cutoff(worker.ready,75000,"Face verification model timed out.");
+    modelReady=true;
     const compare=worker.sample;
     if(run!==r || !r.camera?.active)return;
     photo=await referenceBitmap(file);
@@ -243,8 +244,10 @@ async function initIdentity(r,file){
     record(r,"identity","info","Local reference loaded");
   }catch(e){
     r.identity?.close();console.warn("Face verification:",e.message);
-    const known=["Use a closer reference photo with the entire face visible.","Reference photo must show exactly one detectable face.","Use a JPEG, PNG or WebP, up to 8 MB.","Face verification model did not load. Check your connection."];
-    unavailable(r,"identity",known.includes(e.message)?e.message:"Could not analyze the reference photo or load face verification.");
+    const known=["Use a closer reference photo with the entire face visible.","Reference photo must show exactly one detectable face.","Use a JPEG, PNG or WebP, up to 8 MB.","Could not analyze the reference photo."];
+    const detail=modelReady?(known.includes(e.message)?e.message:"Could not analyze the reference photo. Try a clear JPEG, PNG or WebP.")
+      :"Face verification model did not load. Reload this page to try again.";
+    unavailable(r,"identity",detail);
   }finally{if(photo){photo.width=0;photo.height=0;}}
 }
 const objectFlags=new Set(prohibited);

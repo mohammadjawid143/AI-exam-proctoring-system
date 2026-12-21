@@ -34,6 +34,18 @@ class HostedAppTest(unittest.TestCase):
             self.assertNotIn("@vladmandic", live.headers["content-security-policy"])
             self.assertEqual(browser.post("/live", headers=CONTROL, content=b"frame").status_code, 405)
 
+    def test_model_workers_only_fetch_from_this_site(self):
+        with TestClient(app, base_url=HOST) as browser:
+            for name in ("object", "identity"):
+                worker = browser.get(f"/static/{name}-worker.js")
+                self.assertEqual(worker.status_code, 200)
+                self.assertIn("connect-src 'self';", worker.headers["content-security-policy"])
+                self.assertIn("/model-assets/v1/", worker.text)
+                self.assertNotIn("cdn.jsdelivr.net", worker.text)
+                self.assertNotIn("huggingface.co", worker.text)
+            self.assertIn(browser.post("/model-assets/v1/yolo/yolo26s.onnx",
+                                       headers=CONTROL, content=b"frame").status_code, (404, 405))
+
     def test_real_backend_workflow_and_request_boundaries(self):
         with TestClient(app, base_url=HOST) as browser, patch("app.clock", return_value=1767225610) as now:
             self.assertEqual(browser.get("/api/health").json()["framework"], "FastAPI")

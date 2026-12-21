@@ -1,7 +1,7 @@
 /* Dedicated local worker; no video, photo or descriptor is sent over the network. */
 "use strict";
-const FACE="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/";
-const TF_WASM="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@4.22.0/dist/";
+const FACE="/model-assets/v1/face/";
+const TF_WASM="/model-assets/v1/tf/";
 let api,ready;
 async function initialize(){
   const response=await fetch(FACE+"dist/face-api.js",{credentials:"omit",

@@ -65,7 +65,13 @@ consenting participant. Use **Stop session** and **Download JSON** for the combi
 | Face verification | SSD MobileNet V1, 68 landmarks, framing guidance and one-to-one comparison with the provided photo. Matches, mismatches and uncertain samples must not be treated as authentication. |
 | Liveness | Interactive blink and head-turn challenge using real landmarks, not the desktop passive anti-spoof model. |
 
-The browser downloads pinned model assets but does not upload or record camera frames,
+The browser downloads pinned object and identity models and their WASM runtimes from
+the same Vercel site (under `/model-assets/v1/`). Vercel runs `python build_models.py`
+at build time to verify and publish those files via its static CDN, not through
+the FastAPI function. For a local hosted-build test, run that script from the
+staging directory before starting Uvicorn. The MediaPipe gaze module still
+fetches its own pinned assets separately.
+The app does not upload or record camera frames,
 audio, reference photos, or biometric templates. Reports distinguish completed checks,
 review observations, and checks with insufficient coverage. These signals are not proof
 of misconduct and this page is not a production exam security or identity system.
@@ -85,7 +91,14 @@ Sign in to Vercel for a persistent deployment. For a temporary, unlinked
 deployment, use `vercel deploy --temporary` and claim it in your account before
 it expires. To verify the deployed backend, open `/api/health` or `/docs`.
 The staging folder is generated from a small allowlist; do not deploy the
-desktop launcher or copy your reports, enrollments, model files, or credentials.
+desktop launcher or copy your reports, enrollments, private checkpoints, or credentials.
+
+Browser asset sources and licenses: [ONNX Runtime](https://github.com/microsoft/onnxruntime/tree/v1.23.2),
+[face-api](https://github.com/vladmandic/face-api/tree/v1.7.15),
+[TensorFlow.js](https://github.com/tensorflow/tfjs/tree/tfjs-v4.22.0), and the
+[pinned YOLO26s ONNX export (AGPL-3.0)](https://huggingface.co/besit/yolo-onnx/tree/a1aeb3042b111ffc6b3335aba96f55b83c66cb8e)
+with [Ultralytics source and export implementation](https://github.com/ultralytics/ultralytics).
+License texts accompany the assets.
 
 ## Browser-only demo
 

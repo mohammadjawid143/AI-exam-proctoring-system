@@ -6,6 +6,7 @@ or an evidence record. The API does not receive media. The separate live page pr
 import csv
 import io
 import json
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -24,6 +25,10 @@ TTL = 3600
 SID = re.compile(r"[a-f0-9]{32}")
 app = FastAPI(title="Exam Monitor · Hosted FastAPI", version="1.0")
 app.mount("/static", StaticFiles(directory=ROOT), name="static")
+# Vercel serves public assets directly; only the staged local server mounts them.
+LOCAL_MODELS = ROOT.parent / "public" / "model-assets"
+if not os.environ.get("VERCEL") and LOCAL_MODELS.is_dir():
+    app.mount("/model-assets", StaticFiles(directory=LOCAL_MODELS), name="local_models")
 SAMPLES = [
     (3, "objects", "OBJECT_WARNING", "Simulated phone-like object in the workspace."),
     (6, "audio", "AUDIO_WARNING", "Simulated background sound above the demo threshold."),
@@ -131,17 +136,13 @@ async def policy(request, call_next):
             "media-src 'self' blob:; worker-src 'self'; object-src 'none'; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
     elif request.url.path == "/static/object-worker.js":
-        runtime = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.2/dist/"
         response.headers["Content-Security-Policy"] = (
-            f"default-src 'none'; script-src 'self' {runtime} 'wasm-unsafe-eval'; "
-            f"connect-src 'self' {runtime} https://huggingface.co/besit/yolo-onnx/ "
-            "https://us.aws.cdn.hf.co https://eu.aws.cdn.hf.co https://cas-bridge.xethub.hf.co "
-            "https://cas-bridge-direct.xethub.hf.co https://cdn-lfs.hf.co; object-src 'none'")
+            "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
+            "connect-src 'self'; object-src 'none'")
     elif request.url.path == "/static/identity-worker.js":
         response.headers["Content-Security-Policy"] = (
-            "default-src 'none'; script-src blob: 'wasm-unsafe-eval'; connect-src "
-            "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/ "
-            "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@4.22.0/dist/; object-src 'none'")
+            "default-src 'none'; script-src blob: 'wasm-unsafe-eval'; "
+            "connect-src 'self'; object-src 'none'")
     elif request.url.path not in ("/docs", "/redoc"):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")

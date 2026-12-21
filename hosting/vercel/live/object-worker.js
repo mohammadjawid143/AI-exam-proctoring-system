@@ -1,6 +1,6 @@
 "use strict";
-const ORT="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.2/dist/";
-const MODEL="https://huggingface.co/besit/yolo-onnx/resolve/a1aeb3042b111ffc6b3335aba96f55b83c66cb8e/yolo26s.onnx";
+const ORT=new URL("/model-assets/v1/ort/",self.location.origin).href;
+const MODEL="/model-assets/v1/yolo/yolo26s.onnx";
 const DIGEST="5f19621d5473aff7d74eb7930853afb2fbd9510d42194ceb0b142c418de9f954";
 
 async function weights(){

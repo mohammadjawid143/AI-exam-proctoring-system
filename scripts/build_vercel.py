@@ -34,9 +34,16 @@ js = js.replace("Local API unavailable", "Hosted FastAPI unavailable")
 copyfile(src / "style.css", assets / "style.css")
 copyfile(repo / "hosting" / "vercel" / "app.py", out / "app.py")
 copyfile(repo / "requirements-web.txt", out / "requirements.txt")
+copyfile(repo / "hosting" / "vercel" / "build_models.py", out / "build_models.py")
+(out / "pyproject.toml").write_text('[tool.vercel.scripts]\nbuild = "python build_models.py"\n')
+(out / ".gitignore").write_text("/public/model-assets/\n")
 (out / ".python-version").write_text("3.12\n")
 (out / "vercel.json").write_text(json.dumps({
     "$schema": "https://openapi.vercel.sh/vercel.json",
     "framework": "fastapi",
-    "functions": {"app.py": {"includeFiles": "assets/**"}},
+    "functions": {"app.py": {"includeFiles": "assets/**", "excludeFiles": "public/**"}},
+    "headers": [{
+        "source": "/model-assets/v1/:path*",
+        "headers": [{"key": "Cache-Control", "value": "public, max-age=31536000, immutable"}],
+    }],
 }, indent=2) + "\n")
