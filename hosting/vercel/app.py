@@ -118,7 +118,7 @@ async def policy(request, call_next):
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
-    live = request.url.path == "/live"
+    live = request.url.path in ("/", "/live")
     response.headers["Permissions-Policy"] = "camera=(self), microphone=()" if live else "camera=(), microphone=()"
     response.headers["Referrer-Policy"] = "no-referrer"
     if live:
@@ -135,12 +135,13 @@ async def policy(request, call_next):
     return response
 
 
-@app.get("/", include_in_schema=False)
+@app.get("/demo", include_in_schema=False)
 @app.get("/dashboard", include_in_schema=False)
 def dashboard():
     return FileResponse(ROOT / "index.html")
 
 
+@app.get("/", include_in_schema=False)
 @app.get("/live", include_in_schema=False)
 def live_preview():
     return FileResponse(ROOT / "live.html")

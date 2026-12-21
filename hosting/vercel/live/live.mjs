@@ -7,20 +7,58 @@ const ASSETS="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/"
 const labels={center:"Centered",left:"Looking left",right:"Looking right",up:"Looking up",
   down:"Looking down",no_face:"No face detected",iris_not_found:"Iris not detected",
   eyes_closed:"Eyes closed",calibrating:"Look straight ahead · calibrating"};
-let run=null;
+const [source,placeholder,frames,calLabel,eventsList,empty,saveReport] =
+  ["source","placeholder","frames","calibration-label","events","empty","export"].map(el);
+let run=null, report=null;
+function record(label) {
+  if (!report || report.events.length>=400) return;
+  const row={time:new Date().toISOString(), observation:label};
+  report.events.push(row);
+  const entry=document.createElement("li"), time=document.createElement("time");
+  time.dateTime=row.time;
+  time.textContent=new Date(row.time).toLocaleTimeString();
+  entry.append(time,document.createTextNode(label));
+  eventsList.prepend(entry);
+  if(eventsList.childElementCount>12) eventsList.lastElementChild.remove();
+  empty.hidden=true;
+}
+function meter(value) {
+  progress.value=value;
+  calLabel.textContent=value+" / "+progress.max;
+}
+saveReport.addEventListener("click",()=>{
+  if(!report || !report.ended) return;
+  const exportData={mode:"real-webcam-gaze",...report,notice:"On-device observations only; this report does not determine misconduct."};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(exportData,null,2)],{type:"application/json"}));
+  const a=document.createElement("a");
+  a.href=url;
+  a.download="exam-monitor-live.json";
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
 
 function stopRun(message="Camera off") {
   const old=run;
   run=null;
   if (old) {
     cancelAnimationFrame(old.animation);
+    clearTimeout(old.timeout);
     old.stream?.getTracks().forEach(t=>t.stop());
     if (old.mesh) Promise.resolve(old.inFlight).catch(()=>{}).then(()=>old.mesh.close()).catch(()=>{});
   }
+  if(old?.opened && report && !report.ended) {
+    record(message==="Camera off"?"Live camera stopped":message);
+    report.ended=new Date().toISOString();
+    saveReport.disabled=false;
+  }
+  source.textContent="Camera off";
+  placeholder.hidden=false;
   video.srcObject=null;
   ctx.clearRect(0,0,overlay.width,overlay.height);
-  progress.value=0;
-  details.textContent="";
+  meter(0);
+  details.textContent="—";
   status.textContent=message;
   stop.disabled=reset.disabled=true;
   start.disabled=false;
@@ -41,8 +79,24 @@ function show(r, result) {
   }
   const label=labels[curr.direction];
   if(status.textContent!==label) status.textContent=label;
-  progress.value=r.gaze.progress;
-  details.textContent=curr.ratio==null?"":`Eye openness: ${curr.ratio.toFixed(2)}`;
+  meter(r.gaze.progress);
+  details.textContent=curr.ratio==null?"—":curr.ratio.toFixed(2);
+  frames.textContent=String(++report.frames);
+  if (curr.direction!==r.observed || performance.now()-(r.lastResult??0)>1000) {
+    r.observed=curr.direction;
+    r.observedAt=performance.now();
+    r.reported=false;
+  }
+  r.lastResult=performance.now();
+  if (r.gaze.progress===progress.max && !r.calibrated) {
+    r.calibrated=true;
+    record("Gaze calibration completed");
+  }
+  if(r.calibrated && !r.reported && ["left","right","up","down","no_face","eyes_closed"].includes(r.observed)
+     && performance.now()-r.observedAt>=5000) {
+    r.reported=true;
+    record(label+" for at least 5 seconds");
+  }
 }
 
 async function startRun() {
@@ -52,6 +106,7 @@ async function startRun() {
   start.disabled=true;
   stop.disabled=false;
   status.textContent="Loading gaze model…";
+  r.timeout=setTimeout(()=>{if(run===r) stopRun("Model did not load. Check your connection and retry.");},30000);
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("Camera access needs a secure browser page.");
     if (typeof window.FaceMesh!=="function") throw new Error("Could not load the MediaPipe library.");
@@ -60,6 +115,7 @@ async function startRun() {
     r.mesh.onResults(data=>show(r,data));
     r.inFlight=r.mesh.initialize();
     await r.inFlight;
+    clearTimeout(r.timeout);
     if (run!==r) return;
     status.textContent="Waiting for camera permission…";
     const stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:"user"},audio:false});
@@ -69,6 +125,14 @@ async function startRun() {
     video.srcObject=stream;
     await video.play();
     if (run!==r) return;
+    r.opened=true;
+    report={started:new Date().toISOString(),ended:null,frames:0,events:[]};
+    eventsList.replaceChildren();
+    frames.textContent="0";
+    saveReport.disabled=true;
+    placeholder.hidden=true;
+    source.textContent="● Live webcam";
+    record("Live camera started");
     reset.disabled=false;
     status.textContent="Looking for a face…";
     async function frame() {
@@ -98,5 +162,13 @@ async function startRun() {
 
 start.addEventListener("click",startRun);
 stop.addEventListener("click",()=>stopRun());
-reset.addEventListener("click",()=>{if(run){run.gaze=new Gaze();progress.value=0;}});
+reset.addEventListener("click",()=>{
+  if(run?.opened) {
+    run.gaze=new Gaze();
+    run.calibrated=false;
+    run.observed=null;
+    meter(0);
+    record("Gaze recalibration requested");
+  }
+});
 window.addEventListener("pagehide",()=>stopRun());

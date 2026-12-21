@@ -52,11 +52,12 @@ sessions, event timelines and CSV/JSON downloads. It is not a static preview.
 The session API is deliberately synthetic-only; it has no camera, audio, or
 media uploads. The browser cookie is short-lived simulation state, not an identity.
 
-The separate **Live webcam** page at `/live` runs a browser port of the MediaPipe
+The hosted home page (also at `/live`) runs a browser port of the MediaPipe
 gaze tracker on actual webcam frames. Start the camera, grant permission, look
 straight ahead for 50 calibrated frames, then try looking to one side. The page
-uses the pinned MediaPipe package from jsDelivr and does not send or retain
-frames or results. It does not implement the desktop pipeline's identity,
+uses the pinned MediaPipe package from jsDelivr and does not upload or store
+frames. Session observations remain in browser memory, with optional JSON export
+after stopping. The synthetic dashboard is available separately at `/demo`. It does not implement the desktop pipeline's identity,
 liveness, object, audio, or reporting features. Use the local installation
 for those detectors.
 
