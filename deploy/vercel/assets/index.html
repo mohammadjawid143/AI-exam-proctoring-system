@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Exam Monitor · Hosted FastAPI</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to workspace</a>
+<header class="top wrap">
+  <div class="brand"><span class="mark" aria-hidden="true">◫</span><div><strong>Exam Monitor</strong><small>HOSTED FASTAPI</small></div></div>
+  <div class="top-links"><span class="local">Synthetic only</span><a href="/docs">API ↗</a></div>
+</header>
+<main class="wrap" id="main">
+  <section class="hero">
+    <div><p class="eyebrow">HOSTED PYTHON API / HUMAN REVIEW</p><h1>Proctor review desk<span>.</span></h1><p>This dashboard is served by FastAPI. Start a synthetic session, review sample events, and export reports.</p></div>
+    <span id="connection" class="tag" role="status">Connecting…</span>
+  </section>
+  <p id="error" class="error" role="alert" hidden></p>
+  <div class="layout">
+    <div class="primary">
+      <section class="panel" aria-labelledby="monitor-heading">
+        <div class="panel-head"><div><p class="eyebrow">01 / SESSION</p><h2 id="monitor-heading">Monitor</h2></div><span class="tag" id="stage">Idle</span></div>
+        <div class="view" id="view">
+          <img id="camera" alt="Live local camera preview" hidden>
+          <div id="placeholder" class="placeholder"><span class="view-icon" aria-hidden="true">⌖</span><strong id="view-title">No session selected</strong><span id="view-caption">Try the demo to explore without a camera.</span></div>
+          <div id="sim" class="sim" hidden>
+            <div class="sim-frame" aria-hidden="true"><i></i><b></b><b></b></div>
+            <div class="sim-note"><span>SYNTHETIC FEED</span><strong id="demo-caption">No camera or microphone in use</strong></div>
+          </div>
+        </div>
+        <div class="view-meta"><span id="session-label">Select a saved session or start a new one.</span><span id="metric"></span></div>
+        <ul class="signals" id="signals" aria-label="Live detector status"></ul>
+      </section>
+      <section class="panel review" aria-labelledby="events-heading">
+        <div class="panel-head"><div><p class="eyebrow">02 / HUMAN REVIEW</p><h2 id="events-heading">Event timeline</h2></div><span class="tag" id="tally">0 flags</span></div>
+        <p class="hint">A flag is a prompt for human review, not a finding of misconduct.</p>
+        <div class="toolbar">
+          <label>Severity <select id="severity"><option value="">All events</option><option value="warning">Flags</option><option value="error">Errors</option><option value="info">System info</option></select></label>
+          <label>Signal <select id="category"><option value="">All signals</option><option value="gaze">Gaze</option><option value="objects">Objects</option><option value="identity">Identity</option><option value="liveness">Liveness</option><option value="audio">Audio</option><option value="system">System</option></select></label>
+          <div class="exports" id="exports" hidden><a id="csv" class="outline">CSV ↓</a><a id="json" class="outline">JSON ↓</a></div>
+        </div>
+        <p class="empty" id="no-events">No session selected.</p>
+        <ol id="timeline" class="timeline" aria-label="Recorded events"></ol>
+        <button class="outline" id="more" type="button" hidden>Show older events</button>
+      </section>
+    </div>
+    <aside class="side">
+      <section class="panel control" aria-labelledby="control-heading">
+        <div class="panel-head"><div><p class="eyebrow">CONTROL ROOM</p><h2 id="control-heading">Start a session</h2></div></div>
+        <form id="setup">
+          <label>Source<select id="mode" name="mode"><option value="demo">Demo · synthetic signals</option></select></label>
+          <label>Exam ID<input readonly id="exam" name="exam_id" required value="DEMO-001" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,39}" autocomplete="off"></label>
+          <label>Candidate ID<input readonly id="candidate" name="student_id" required value="SAMPLE" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,39}" autocomplete="off"></label>
+          <div id="camera-options" hidden>
+            <label>Camera index<input id="camera-index" type="number" min="0" max="8" value="0" step="1"></label>
+            <fieldset><legend>Detector options</legend>
+              <label><input id="gaze" type="checkbox" checked> Gaze</label>
+              <label><input id="objects" type="checkbox" checked> Objects</label>
+              <label><input id="identity" type="checkbox"> Identity (enrolled photo)</label>
+              <label><input id="liveness" type="checkbox"> Liveness (model file)</label>
+              <label><input id="audio" type="checkbox"> Microphone activity</label>
+              <label><input id="evidence" type="checkbox"> Save flagged image evidence</label>
+            </fieldset>
+            <label class="consent"><input id="consent" type="checkbox"> I informed the participant, and they agreed to monitoring.</label>
+          </div>
+          <button type="submit" class="action" id="start">Start demo</button>
+          <button type="button" class="outline stop" id="stop" disabled>End active session</button>
+          <p class="hint" id="source-hint">Demo needs no models, camera, or microphone.</p>
+        </form>
+      </section>
+      <section class="panel control" aria-labelledby="history-heading">
+        <div class="panel-head"><div><p class="eyebrow">BROWSER HISTORY</p><h2 id="history-heading">Saved sessions</h2></div></div>
+        <label class="sr" for="history">Saved sessions</label><select id="history"><option value="">No session selected</option></select>
+        <p class="hint">Up to five anonymous demo sessions stay in this browser for up to one hour. No recording devices are used.</p>
+      </section>
+    </aside>
+  </div>
+</main>
+<dialog id="evidence-dialog"><div class="evidence-head"><h2>Flagged frame</h2><button class="outline" id="close-evidence" type="button" autofocus>Close</button></div><img id="evidence-photo" alt="Captured frame associated with this flag"><p id="evidence-note"></p></dialog>
+<footer class="wrap footer">Exam Monitor <span>Hosted FastAPI · Synthetic sessions only · Review before drawing conclusions</span></footer>
+</body>
+</html>

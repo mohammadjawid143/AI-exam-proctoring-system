@@ -60,6 +60,10 @@ cd .vercel-stage
 vercel deploy --prod
 ```
 
+To connect this repository to Vercel without the CLI, import the repository in
+Vercel and set **Root Directory** to `deploy/vercel`. This checked-in bundle is
+generated from the same source; CI checks that it matches a fresh build.
+
 Sign in to Vercel for a persistent deployment. For a temporary, unlinked
 deployment, use `vercel deploy --temporary` and claim it in your account before
 it expires. To verify the deployed backend, open `/api/health` or `/docs`.

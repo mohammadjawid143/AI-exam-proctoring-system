@@ -45,6 +45,7 @@ jobs:
       - name: Verify hosted FastAPI build
         run: |
           python scripts/build_vercel.py "$RUNNER_TEMP/exam-hosted"
+          diff -qr deploy/vercel "$RUNNER_TEMP/exam-hosted"
           PYTHONPATH="$RUNNER_TEMP/exam-hosted" python -P hosting/vercel/test_app.py
 
   package:
