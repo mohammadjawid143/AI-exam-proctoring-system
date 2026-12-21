@@ -47,3 +47,13 @@ export function faceHint({x,y,w,h},reference=false){
     return "Move your face toward the center of the frame.";
   return null;
 }
+
+export function referenceFaceIssue({x,y,w,h},width,height){
+  if(![x,y,w,h].every(Number.isFinite) || x<=.005 || y<=.005 || x+w>=.995 || y+h>=.995)
+    return "The face is cut off in the reference photo. Use a photo that shows the whole face.";
+  // Judge the analysis input in pixels, rather than rejecting all wide portraits.
+  const scale=Math.min(1,640/Math.max(width,height));
+  if(w*width*scale<65 || h*height*scale<80)
+    return "The face is too small in the photo. Crop around the face and keep all of it visible.";
+  return null;
+}

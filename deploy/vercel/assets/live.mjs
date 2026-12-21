@@ -1,8 +1,8 @@
-import {prohibited,faceHint,objectAlertText} from "./vision.mjs";
+import {prohibited,faceHint,referenceFaceIssue,objectAlertText} from "./vision.mjs";
 import {Gaze,CALIBRATION} from "./gaze.mjs";
 import {names,methods,reportOutcome,moduleIndicator,previewOutcome,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance,objectTiming,setupStage,deviceError,chooseObjectVariant,keepQuality,objectModelNames} from "./modules.mjs";
 import {mountExam} from "./exam.mjs";
-import {MESH,loadMesh,objectEngine,identityEngine,referenceBitmap} from "./engines.mjs";
+import {MESH,loadMesh,objectEngine,identityEngine,referenceBitmap,referenceIssues} from "./engines.mjs";
 
 const el=id=>document.getElementById(id);
 const [video,overlay,start,stop,reset,source,placeholder,eventsList,saveReport,summary,setupNote,reference,consent,all] =
@@ -280,32 +280,40 @@ async function initObjects(r){
 }
 async function initIdentity(r,file){
   if(r.rows.identity?.state!=="starting")return;
-  let photo,modelReady=false;
+  let photo,stage="decode";
   try{
+    status(r,"identity","starting","Opening the reference photo on this device…");
+    photo=await cutoff(referenceBitmap(file),25000,referenceIssues.corrupt,late=>{late.width=0;late.height=0;});
+    if(run!==r || !r.camera?.active)return;
+    stage="load";
+    status(r,"identity","starting","Loading the face verification model…");
     const worker=identityEngine();r.identity=worker;
     await cutoff(worker.ready,75000,"Face verification model timed out.");
-    modelReady=true;
+    if(run!==r || !r.camera?.active)return;
+    stage="analyze";
+    status(r,"identity","starting","Analyzing one face in the reference photo…");
     const compare=worker.sample;
-    if(run!==r || !r.camera?.active)return;
-    status(r,"identity","starting","Preparing the reference photo…");
-    photo=await cutoff(referenceBitmap(file),25000,"Could not decode the reference photo.",late=>{late.width=0;late.height=0;});
-    if(run!==r || !r.camera?.active)return;
-    const found=await cutoff(compare(photo),60000,"Reference analysis took too long. Keep this tab open and try again.",
+    const found=await cutoff(compare(photo),75000,"Reference analysis took too long on this device.",
       rows=>rows.forEach(x=>x.descriptor.fill(0)));
     if(run!==r || !r.camera?.active){found.forEach(x=>x.descriptor.fill(0));return;}
-    if(found.length!==1){found.forEach(x=>x.descriptor.fill(0));throw Error("Reference photo must show exactly one detectable face.");}
-    if(faceHint(found[0].box,true)){
-      found[0].descriptor.fill(0);
-      throw Error("Use a closer reference photo with the entire face visible.");
+    let issue;
+    if(!found.length)issue="No face was detected in the photo. Try a well-lit, front-facing photo.";
+    else if(found.length>1)issue="More than one face was found. Crop the photo to show only the participant.";
+    else issue=referenceFaceIssue(found[0].box,photo.width,photo.height);
+    if(issue){
+      found.forEach(x=>x.descriptor.fill(0));worker.close();
+      unavailable(r,"identity",issue);return;
     }
     r.referenceDescriptor=found[0].descriptor;
     r.compare=compare;
     status(r,"identity","ready","Reference photo checked");
   }catch(e){
-    r.identity?.close();console.warn("Face verification:",e.message);
-    const known=["Use a closer reference photo with the entire face visible.","Reference photo must show exactly one detectable face.","Use a JPEG, PNG or WebP, up to 8 MB.","Reference analysis took too long. Keep this tab open and try again.","Could not decode the reference photo."];
-    const detail=modelReady?(known.includes(e.message)?e.message:"Could not analyze the reference photo. Try a clear JPEG, PNG or WebP.")
-      :"Face verification model did not load. Reload this page to try again.";
+    r.identity?.close();console.warn("Face verification ("+stage+"):",e.message);
+    const detail=stage==="decode"?(Object.values(referenceIssues).includes(e.message)?e.message:referenceIssues.corrupt):
+      stage==="load"?"Face verification model did not load. Check your connection or try desktop Chrome.":
+      e.message==="Reference analysis took too long on this device."?
+        e.message+" Keep this tab open or try a faster device.":
+        "The photo opened, but the face model could not run on this device. Try desktop Chrome.";
     unavailable(r,"identity",detail);
   }finally{if(photo){photo.width=0;photo.height=0;}}
 }

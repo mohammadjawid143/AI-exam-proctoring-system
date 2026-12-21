@@ -38,3 +38,10 @@ test("webcam alert names only confirmed supported objects and lists each once",(
   assert.equal(objectAlertText(["person"]),"");
   assert.equal(objectAlertText(["cell phone","person","book","cell phone"]),"Detected: phone, book");
 });
+
+test("reference framing accepts a visible face in a wide portrait, not a tiny or clipped face",async()=>{
+  const {referenceFaceIssue}=await import("./vision.mjs");
+  assert.equal(referenceFaceIssue({x:.24,y:.32,w:.2,h:.17},500,768),null);
+  assert.match(referenceFaceIssue({x:.24,y:.32,w:.04,h:.1},500,768),/too small/);
+  assert.match(referenceFaceIssue({x:0,y:.32,w:.2,h:.3},500,768),/cut off/);
+});

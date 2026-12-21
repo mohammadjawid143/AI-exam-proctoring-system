@@ -11,7 +11,8 @@ async function initialize(){
   try{importScripts(url);}finally{URL.revokeObjectURL(url);}
   api=self.faceapi;
   api.env.setEnv({
-    Canvas:OffscreenCanvas, CanvasRenderingContext2D:OffscreenCanvasRenderingContext2D,
+    Canvas:OffscreenCanvas,
+    CanvasRenderingContext2D:globalThis.OffscreenCanvasRenderingContext2D??new OffscreenCanvas(1,1).getContext("2d").constructor,
     Image:ImageBitmap, ImageData, Video:class {},
     createCanvasElement:()=>new OffscreenCanvas(1,1),
     fetch:self.fetch.bind(self),
@@ -27,8 +28,14 @@ async function initialize(){
   await Promise.all([api.nets.ssdMobilenetv1,api.nets.faceLandmark68Net,api.nets.faceRecognitionNet]
     .map(net=>net.loadFromUri(FACE+"model")));
 }
+async function describe(pixels){
+  const tensor=api.tf.browser.fromPixels(pixels);
+  try{
+    return await api.detectAllFaces(tensor,new api.SsdMobilenetv1Options({minConfidence:.55,maxResults:4}))
+      .withFaceLandmarks().withFaceDescriptors();
+  }finally{tensor.dispose();}
+}
 self.onmessage=async({data:{id,type,frame}})=>{
-  let tensor;
   try{
     if(type==="init"){
       ready??=initialize();
@@ -41,9 +48,18 @@ self.onmessage=async({data:{id,type,frame}})=>{
     const canvas=new OffscreenCanvas(frame.width,frame.height);
     const ctx=canvas.getContext("2d",{willReadFrequently:true});
     ctx.drawImage(frame,0,0);
-    tensor=api.tf.browser.fromPixels(ctx.getImageData(0,0,canvas.width,canvas.height));
-    const found=await api.detectAllFaces(tensor,new api.SsdMobilenetv1Options({minConfidence:.55,maxResults:4}))
-      .withFaceLandmarks().withFaceDescriptors();
+    const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+    let found;
+    try{found=await describe(pixels);}
+    catch(e){
+      if(api.tf.getBackend()!=="wasm")throw e;
+      // Some mobile WASM engines initialize but fail on the first inference.
+      // Retry locally with the same models and thresholds, not with a looser match.
+      const fallback=await api.tf.setBackend("cpu");
+      if(!fallback)throw e;
+      await api.tf.ready();
+      found=await describe(pixels);
+    }
     const value=found.map(({descriptor,detection})=>{
       const {x,y,width,height}=detection.box;
       return {descriptor,box:{x:x/frame.width,y:y/frame.height,w:width/frame.width,h:height/frame.height}};
@@ -51,5 +67,5 @@ self.onmessage=async({data:{id,type,frame}})=>{
     postMessage({id,value},value.map(x=>x.descriptor.buffer));
   }catch(e){
     postMessage({id,error:e.message??"Face verification error"});
-  }finally{tensor?.dispose();frame?.close();}
+  }finally{frame?.close();}
 };

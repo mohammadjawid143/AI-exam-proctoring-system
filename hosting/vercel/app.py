@@ -139,7 +139,7 @@ async def policy(request, call_next):
         cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/"
         response.headers["Content-Security-Policy"] = (
             f"default-src 'none'; script-src 'self' 'unsafe-eval' {cdn}; "
-            f"style-src 'self'; connect-src 'self' {cdn}; "
+            f"style-src 'self'; img-src 'self' blob:; connect-src 'self' {cdn}; "
             "media-src 'self' blob:; worker-src 'self'; object-src 'none'; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
     elif request.url.path == "/static/object-worker.js":
