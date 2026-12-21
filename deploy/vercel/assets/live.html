@@ -23,8 +23,10 @@
 <div class="controls">
 <button id="start" type="button" disabled>Start selected</button>
 <button id="stop" type="button" disabled>Stop session</button>
+<button id="resume-camera" type="button" class="secondary" hidden>Resume camera</button>
 <button id="reset" type="button" disabled>Recalibrate gaze</button>
 </div>
+<p id="setup-stage" class="setup-stage" role="status" data-stage="idle">Not started</p>
 <p class="note" id="setup-note" role="status"></p>
 </section>
 <div class="desk">
@@ -54,7 +56,7 @@
 <section class="panel log" aria-labelledby="log-title">
 <header class="panel-head"><div><h2 id="log-title">Session report</h2><p class="note">Flags are observations for human review, not rulings about misconduct.</p></div>
 <button id="export" class="secondary" type="button" disabled>Download JSON</button></header>
-<p class="status" id="summary" role="status">No session yet.</p>
+<p class="status" id="summary">No session yet.</p>
 <ol id="events" aria-label="Recent session events"></ol>
 </section>
 </div>

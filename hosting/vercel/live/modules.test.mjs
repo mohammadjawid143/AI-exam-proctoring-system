@@ -107,3 +107,21 @@ test("slow YOLO results are delayed evidence, never a current clear",async()=>{
   assert.equal(previewOutcome({objects},{objects:9000},9100,true).tone,"danger");
   assert.equal(reportOutcome([objects],[]).measured,1);
 });
+
+test("setup waits for every selected check and calibration before monitoring",async()=>{
+  const {setupStage}=await import("./modules.mjs");
+  const ready={state:"ready"},starting={state:"starting"};
+  assert.equal(setupStage({gaze:ready,audio:starting}),"loading");
+  assert.equal(setupStage({gaze:ready,audio:ready}),"ready");
+  assert.equal(setupStage({gaze:{state:"calibrating"},audio:ready},true,false,true),"calibrating");
+  assert.equal(setupStage({gaze:ready,audio:ready},true,true,true),"monitoring");
+  assert.equal(setupStage({objects:ready},true),"monitoring");
+  assert.equal(setupStage({audio:{state:"unavailable"}},true),"blocked");
+});
+
+test("camera permission, busy hardware and no video produce distinct guidance",async()=>{
+  const {deviceError}=await import("./modules.mjs");
+  assert.match(deviceError({name:"NotAllowedError"},"Camera"),/Site settings/);
+  assert.match(deviceError({name:"NotReadableError"},"Camera"),/Close other apps/);
+  assert.match(deviceError({message:"Camera was allowed, but no video frames arrived."},"Camera"),/no video frames/);
+});

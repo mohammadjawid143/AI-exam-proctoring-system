@@ -1,12 +1,12 @@
 import {prohibited,faceHint,objectAlertText} from "./vision.mjs";
 import {Gaze,CALIBRATION} from "./gaze.mjs";
-import {names,methods,reportOutcome,moduleIndicator,previewOutcome,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance,objectTiming} from "./modules.mjs";
+import {names,methods,reportOutcome,moduleIndicator,previewOutcome,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance,objectTiming,setupStage,deviceError} from "./modules.mjs";
 import {MESH,loadMesh,objectEngine,identityEngine,referenceBitmap} from "./engines.mjs";
 
 const el=id=>document.getElementById(id);
 const [video,overlay,start,stop,reset,source,placeholder,eventsList,saveReport,summary,setupNote,reference,consent,all] =
   ["camera","overlay","start","stop","reset","source","placeholder","events","export","summary","setup-note","reference","consent","all"].map(el);
-const canvas=overlay.getContext("2d");
+const canvas=overlay.getContext("2d"), resumeCamera=el("resume-camera"), setupStageLabel=el("setup-stage");
 const webcamPreview=el("webcam-preview"),objectAlert=el("object-alert"),identityOk=el("identity-ok"),identityFailed=el("identity-failed");
 const guide=el("gaze-guide"),guideText=el("guide-detail"),guideProgress=el("guide-progress"),guideCount=el("guide-count");
 const ids=Object.keys(names);
@@ -32,7 +32,7 @@ for(const id of ids){
 }
 let run=null,report=null;
 const selected=()=>ids.filter(id=>choice[id].checked);
-const stateLabels={off:"Not selected",waiting:"Waiting",starting:"Loading",calibrating:"Calibrating",active:"Measured",delayed:"Delayed sample",passed:"Completed",inconclusive:"Inconclusive",unavailable:"Unavailable",muted:"Input paused"};
+const stateLabels={off:"Not selected",waiting:"Waiting",starting:"Loading",ready:"Ready",calibrating:"Calibrating",active:"Measured",delayed:"Delayed sample",passed:"Completed",inconclusive:"Inconclusive",unavailable:"Unavailable",muted:"Input paused"};
 function updateSetup(){
   const wanted=selected(), locked=!!run;
   el("reference-row").hidden=!wanted.includes("identity");
@@ -48,6 +48,10 @@ function updateSetup(){
 all.addEventListener("click",()=>{for(const id of ids)choice[id].checked=true;updateSetup();});
 reference.addEventListener("change",updateSetup);
 consent.addEventListener("change",updateSetup);
+function phase(label,state){
+  if(setupStageLabel.textContent!==label)setupStageLabel.textContent=label;
+  if(setupStageLabel.dataset.stage!==state)setupStageLabel.dataset.stage=state;
+}
 function paint(id,row){
   const {card,badge,detail,samples,meter}=cards[id];
   const state=row?.state??"off";
@@ -71,6 +75,10 @@ function status(r,id,state,detail,{sample=false,observed=false,metrics,attention
   Object.assign(row,{state,detail,attention});
   r.signalTimes[id]=performance.now();
   paint(id,row);syncPreview(r);
+  if(r.pending && !r.calibrating){
+    const label="Loading · "+Object.values(r.rows).filter(item=>item.state==="ready").length+" / "+r.ids.length+" ready";
+    phase(label,"loading");summary.textContent=label;
+  }
 }
 function record(r,module,kind,observation,captured=performance.now()){
   if(run!==r || r.pending)return;
@@ -120,6 +128,7 @@ function stopRun(reason="Session ended"){
   report.result=reportOutcome(Object.values(r.rows),report.events,r.reviewCount);
   summary.textContent=report.result.label+" · "+report.result.measured+" / "+report.result.selected+" modules completed · "+report.result.review+" flagged for review";
   cleanup(r);
+  phase("Session finished","idle");
   setupNote.textContent="Session finished. Review each module or download the report.";
   saveReport.disabled=false;updateSetup();
 }
@@ -129,11 +138,13 @@ function finishSetup(r,reason){
   // Preserve setup errors while still letting the user retry with the same file.
   for(const [id,row] of Object.entries(r.rows))if(row.state==="unavailable")paint(id,row);
   setupNote.textContent=reason==="Session ended"?"Setup canceled. No session was started.":reason;
+  phase(reason==="Session ended"?"Setup canceled":"Setup blocked",reason==="Session ended"?"idle":"blocked");
   summary.textContent="No session started.";
 }
 function cleanup(r){
   run=null;
-  cancelFrame(r);clearInterval(r.previewTimer);release(r.camera);closeAudio(r);setObjectAlert(r);
+  cancelFrame(r);clearInterval(r.previewTimer);clearTimeout(r.readyTimer);clearTimeout(r.calibrationTimer);
+  r.resolveCamera?.(false);resumeCamera.hidden=true;release(r.camera);closeAudio(r);setObjectAlert(r);
   if(r.mesh){const mesh=r.mesh;Promise.resolve(r.meshJob).catch(()=>{}).then(()=>mesh.close()).catch(()=>{});}
   r.objectWorker?.close();r.identity?.close();
   if(r.referenceDescriptor)r.referenceDescriptor.fill(0);
@@ -163,8 +174,20 @@ function showGuide(r,detail){
   guideText.textContent=detail;
 }
 function meshResult(r,result){
-  if(run!==r || r.pending)return;
+  if(run!==r || (r.pending && !r.calibrating) || document.hidden || video.paused)return;
   const now=performance.now(),pointsList=result.multiFaceLandmarks??[],p=pointsList.length===1?pointsList[0]:null;
+  if(r.pending){
+    if(!r.rows.gaze || r.calibrated)return;
+    const hint=calibrationHint(p,video.videoWidth/video.videoHeight,pointsList.length);
+    if(!hint)r.gaze.track(p,video.videoWidth,video.videoHeight);
+    r.calibrated=r.gaze.progress===CALIBRATION;
+    const detail=hint??"Keep looking at the center. Hold your head steady.";
+    showGuide(r,detail);
+    status(r,"gaze",r.calibrated?"ready":"calibrating",r.calibrated?"Gaze calibration complete":
+      detail+" · "+r.gaze.progress+" / "+CALIBRATION,{metrics:{calibration_frames:r.gaze.progress}});
+    maybeStartMonitoring(r);
+    return;
+  }
   if(r.rows.gaze && r.rows.gaze.state!=="unavailable"){
     const framing=r.calibrated?null:calibrationHint(p,video.videoWidth/video.videoHeight,pointsList.length);
     const out=framing?{direction:"calibrating"}:r.gaze.track(p,video.videoWidth,video.videoHeight);
@@ -210,7 +233,7 @@ async function initMesh(r){
     r.meshJob=mesh.send({image:video});await cutoff(r.meshJob,55000,"Face tracking warm-up timed out.");
     if(run!==r || !r.camera?.active)return;
     r.meshReady=true;
-    group.forEach(id=>status(r,id,"waiting","Face tracking ready"));
+    group.forEach(id=>status(r,id,"ready","Face tracking ready"));
     updateSetup();
   }catch(_){group.forEach(id=>unavailable(r,id,"Face model did not load. Check your connection and try again."));}
 }
@@ -220,7 +243,7 @@ async function initObjects(r){
     const engine=objectEngine();r.objectWorker=engine;
     await cutoff(engine.ready,175000,"Object model timed out.");
     if(run!==r || !r.camera?.active){engine.close();return;}
-    r.objects=engine;status(r,"objects","waiting","Object model ready");
+    r.objects=engine;status(r,"objects","ready","Object model ready");
   }catch(e){r.objectWorker?.close();console.warn("Object model:",e.message);unavailable(r,"objects","Object model could not finish loading or warming up. Check your connection and try again.");}
 }
 async function initIdentity(r,file){
@@ -245,7 +268,7 @@ async function initIdentity(r,file){
     }
     r.referenceDescriptor=found[0].descriptor;
     r.compare=compare;
-    status(r,"identity","waiting","Reference ready · face the camera");
+    status(r,"identity","ready","Reference photo checked");
   }catch(e){
     r.identity?.close();console.warn("Face verification:",e.message);
     const known=["Use a closer reference photo with the entire face visible.","Reference photo must show exactly one detectable face.","Use a JPEG, PNG or WebP, up to 8 MB.","Reference analysis took too long. Keep this tab open and try again.","Could not decode the reference photo."];
@@ -368,66 +391,103 @@ function cancelFrame(r){
   if(r.animation!=null)cancelAnimationFrame(r.animation);
 }
 function frame(r,mediaTime){
-  if(run!==r || r.pending || !r.camera?.active)return;
+  if(run!==r || (r.pending && !r.calibrating) || !r.camera?.active)return;
   if(document.hidden || video.paused || video.readyState<2){
     canvas.clearRect(0,0,overlay.width,overlay.height);
     if(objectAlert.textContent)setObjectAlert(r);
   }else if(mediaTime!==r.lastTime){
     r.lastTime=mediaTime;
     const now=performance.now();
-    void analyzeObjects(r,now);
-    void analyzeIdentity(r,now);
-    if(now-(r.meshSubmitted??-10000)>=95 && r.meshReady && !r.meshBusy && ((r.rows.gaze && r.rows.gaze.state!=="unavailable") || r.rows.liveness?.state==="waiting")){
+    if(!r.pending){void analyzeObjects(r,now);void analyzeIdentity(r,now);}
+    const needMesh=r.pending?!!r.rows.gaze && !r.calibrated:
+      (r.rows.gaze && r.rows.gaze.state!=="unavailable") || r.rows.liveness?.state==="waiting";
+    if(now-(r.meshSubmitted??-10000)>=95 && r.meshReady && !r.meshBusy && needMesh){
       r.meshBusy=true;r.meshSubmitted=now;
       r.meshJob=r.mesh.send({image:video}).catch(()=>{
         r.meshReady=false;
         for(const id of ["gaze","liveness"])if(r.rows[id] && r.rows[id].state!=="passed")unavailable(r,id,"Face tracking stopped. Try a new session.");
       }).finally(()=>{r.meshBusy=false;});
     }
-    draw(r);
+    if(!r.pending)draw(r);
   }
   scheduleFrame(r);
 }
-function mediaMessage(e,device){
-  return e.name==="NotAllowedError"?device+" permission was not granted.":e.name==="NotFoundError"?device+" not found.":
-    e.name==="NotReadableError"?device+" unavailable; close other apps using it.":e.message?.startsWith("No response")?e.message:device+" could not start.";
+const cameraConstraints={width:{ideal:640},height:{ideal:480},facingMode:{ideal:"user"}};
+const micConstraints={autoGainControl:false,noiseSuppression:false,echoCancellation:false};
+async function requestMedia(r){
+  const videoWanted=r.ids.some(id=>id!=="audio"),audioWanted=!!r.rows.audio;
+  const get=constraints=>navigator.mediaDevices.getUserMedia(constraints);
+  // Request the selected inputs together and directly from the Start gesture.
+  // Overlapping microphone/camera prompts may conflict in mobile browsers.
+  try{
+    return await cutoff(get({video:videoWanted?cameraConstraints:false,audio:audioWanted?micConstraints:false}),
+      60000,"No response to the permission request. Open this page in Chrome and allow access.",release);
+  }catch(error){
+    if(run!==r || error.name!=="OverconstrainedError")throw error;
+    return await cutoff(get({video:videoWanted,audio:audioWanted}),60000,
+      "No response to the permission request. Open this page in Chrome and allow access.",release);
+  }
 }
+async function playCamera(r){
+  video.muted=true;video.playsInline=true;video.srcObject=r.camera;
+  try{await cutoff(video.play(),12000,"Camera preview did not play.");}
+  catch(error){
+    if(run!==r)return false;
+    if(error.name!=="NotAllowedError" && error.message!=="Camera preview did not play.")throw error;
+    source.textContent="Camera needs your tap";
+    setupNote.textContent="Camera access is granted. Tap Resume camera to start the preview.";
+    resumeCamera.hidden=false;
+    return cutoff(new Promise(resolve=>{
+      r.resolveCamera=resolve;
+    }),45000,"Camera is allowed, but the preview did not start. Try again and tap Resume camera.")
+      .finally(()=>{if(run===r)resumeCamera.hidden=true;});
+  }
+  return true;
+}
+resumeCamera.addEventListener("click",()=>{
+  const r=run;if(!r?.resolveCamera)return;
+  const play=video.play();
+  resumeCamera.disabled=true;
+  cutoff(play,10000,"Camera preview did not play.").then(()=>{
+    if(run===r)r.resolveCamera(true);
+  }).catch(()=>{
+    if(run===r)setupNote.textContent="The preview still did not start. Close other apps using the camera and tap Resume camera again.";
+  }).finally(()=>{resumeCamera.disabled=false;});
+});
 async function cameraRun(r,file){
   const group=r.ids.filter(id=>id!=="audio");
   if(!group.length)return;
   try{
-    const stream=await cutoff(navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:"user"},audio:false}),
-      45000,"No response to the camera permission request.",release);
-    if(run!==r){release(stream);return;}
-    r.camera=stream;
-    stream.getVideoTracks()[0].addEventListener("ended",()=>{
+    if(!r.camera?.getVideoTracks().length)throw new DOMException("No video track","NotFoundError");
+    r.camera.getVideoTracks()[0].addEventListener("ended",()=>{
       if(run!==r)return;
       group.forEach(id=>{if(r.rows[id].state!=="passed")unavailable(r,id,"Camera disconnected.");});
+      if(run!==r)return;
       source.textContent="Camera disconnected";placeholder.hidden=false;guide.hidden=true;video.srcObject=null;
       cancelFrame(r);setObjectAlert(r);
       canvas.clearRect(0,0,overlay.width,overlay.height);
     },{once:true});
-    video.srcObject=stream;await cutoff(video.play(),15000,"Camera preview did not start.");
+    const playing=await playCamera(r);
+    if(run!==r || !playing)return;
+    if(video.readyState<2){
+      await cutoff(new Promise(resolve=>{video.addEventListener("loadeddata",resolve,{once:true});}),
+        12000,"Camera was allowed, but no video frames arrived.");
+    }
     if(run!==r)return;
-    source.textContent="● Live webcam · preparing checks";placeholder.hidden=true;
-    setupNote.textContent="Preparing selected checks. Monitoring starts only when all are ready.";
+    source.textContent="● Live webcam · loading";placeholder.hidden=true;
     group.forEach(id=>status(r,id,"starting","Loading local model…"));
-    // Dedicated workers isolate the object and identity runtimes from
-    // the legacy face-mesh WASM loader and keep the controls responsive.
     await Promise.all([initMesh(r),initObjects(r),initIdentity(r,file)]);
-  }catch(e){if(run===r){release(r.camera);video.srcObject=null;group.forEach(id=>unavailable(r,id,mediaMessage(e,"Camera")));}}
+  }catch(e){if(run===r){release(r.camera);video.srcObject=null;group.forEach(id=>unavailable(r,id,deviceError(e,"Camera")));}}
 }
 async function audioRun(r){
   if(!r.rows.audio)return;
   try{
-    const context=new AudioContext();r.audioContext=context;
-    const resumed=context.resume().catch(()=>{});
-    const stream=await cutoff(navigator.mediaDevices.getUserMedia({video:false,audio:{autoGainControl:false,noiseSuppression:false,echoCancellation:false}}),
-      45000,"No response to the microphone permission request.",release);
-    if(run!==r){release(stream);return;}
-    r.mic=stream;await cutoff(resumed,5000,"Microphone could not start.");
+    const context=r.audioContext,stream=r.mic;
+    if(!stream?.getAudioTracks().length)throw new DOMException("No audio track","NotFoundError");
+    if(!context)throw Error("This browser does not support microphone analysis.");
+    await cutoff(r.audioResume,7000,"Microphone audio did not start. Try again in Chrome.");
     if(run!==r)return;
-    if(context.state!=="running")throw Error("Audio context suspended");
+    if(context.state!=="running")throw Error("Microphone audio is paused. Try again in Chrome.");
     const track=stream.getAudioTracks()[0],input=context.createMediaStreamSource(stream),sound=new Sound();
     let pendingReady;
     const firstReading=new Promise(resolve=>{pendingReady=resolve;});
@@ -436,7 +496,17 @@ async function audioRun(r){
       if(run!==r || r.rows.audio.state==="unavailable")return;
       if(track.muted || context.state!=="running" || document.hidden){sound.pause();return;}
       r.lastAudioAt=performance.now();
-      if(r.pending){pendingReady();return;}
+      if(r.pending){
+        pendingReady();
+        if(!r.calibrating || r.audioCalibrated)return;
+        const sample=sound.level(rms,peak,time);
+        r.audioCalibrated=sound.threshold!==null;
+        status(r,"audio",r.audioCalibrated?"ready":"calibrating",r.audioCalibrated?"Microphone calibration complete":
+          "Stay quiet · "+sound.baseline.length+" / "+sound.calibrationWindows,
+          {metrics:{last_dbfs:sample.db,threshold_dbfs:sound.threshold===null?null:Math.round(20*Math.log10(sound.threshold))}});
+        maybeStartMonitoring(r);
+        return;
+      }
       const out=sound.level(rms,peak,time);
       if(out.flag)record(r,"audio","review",out.kind==="peak"?"Brief loud sound detected":"Sound above the calibrated background detected");
       status(r,"audio",out.ready?"active":"calibrating",out.ready?
@@ -477,36 +547,84 @@ async function audioRun(r){
       }
     },50);
     await cutoff(firstReading,15000,"No response from the microphone meter.");
-    if(run===r)status(r,"audio","waiting","Microphone ready");
-  }catch(e){if(run===r){unavailable(r,"audio",mediaMessage(e,"Microphone"));closeAudio(r);}}
+    if(run===r)status(r,"audio","ready","Microphone ready");
+  }catch(e){if(run===r){unavailable(r,"audio",deviceError(e,"Microphone"));closeAudio(r);}}
 }
 async function startRun(){
   if(run || start.disabled)return;
   const chosen=selected(),file=chosen.includes("identity")?reference.files[0]:null;
-  const rows=Object.fromEntries(chosen.map(id=>[id,{module:id,method:methods[id],state:"waiting",
-    detail:"Waiting for "+(id==="audio"?"microphone":"camera")+" permission…",samples:0,observed:false,metrics:{}}]));
+  const rows=Object.fromEntries(chosen.map(id=>[id,{module:id,method:methods[id],state:"starting",
+    detail:"Waiting for browser permission…",samples:0,observed:false,metrics:{}}]));
   const r={ids:chosen,rows,pending:true,reviewCount:0,objectEpoch:0,lastTime:-1,signalTimes:{},gaze:new Gaze(),gazeStreak:new Streak(),
     objectStreaks:Object.fromEntries([...objectFlags].map(x=>[x,new Streak()])),
     identityStreak:new Streak(),facePresence:new Streak(),distances:[],challenge:new Challenge(crypto.getRandomValues(new Uint8Array(1))[0]%2?1:-1)};
   run=r;syncPreview(r);r.previewTimer=setInterval(()=>syncPreview(r),300);
   report=null;eventsList.replaceChildren();saveReport.disabled=true;
   for(const id of ids)paint(id,rows[id]);
-  updateSetup();setupNote.textContent="Grant the requested permissions. The session waits for all selected checks.";
-  summary.textContent="Pending · preparing "+chosen.length+" selected checks";
-  if(!navigator.mediaDevices?.getUserMedia){unavailable(r,chosen[0],"Use a secure browser with camera/microphone support.");return;}
-  await Promise.all([audioRun(r),cameraRun(r,file)]);
-  if(run!==r)return;
-  r.pending=false;r.startAt=performance.now();r.signalTimes={};
-  report={schema_version:2,mode:"real-on-device",started:new Date().toISOString(),ended:null,modules:rows,events:[],omitted:0};
-  reference.value="";updateSetup();
-  setupNote.textContent="All selected checks are ready. Monitoring has started.";
-  summary.textContent="Session in progress · "+chosen.length+" selected";
-  record(r,"system","info","Live session started after preparation");
-  if(r.camera?.active){
-    source.textContent="● Live webcam";
-    showGuide(r,"Keep your face centered and eyes open.");
-    scheduleFrame(r);
+  updateSetup();setupNote.textContent="Allow camera and/or microphone if Chrome asks. If no prompt appears, check site permissions.";
+  summary.textContent="Loading · 0 / "+chosen.length+" ready";phase(summary.textContent,"loading");
+  if(!navigator.mediaDevices?.getUserMedia){unavailable(r,chosen[0],"Open this HTTPS page in Chrome with camera/microphone support.");return;}
+  try{
+    const access=requestMedia(r);
+    if(rows.audio){
+      try{
+        const Audio=window.AudioContext??window.webkitAudioContext;
+        r.audioContext=Audio?new Audio():null;
+        r.audioResume=r.audioContext?.resume().catch(()=>{});
+      }catch(_){/* camera access still requested from the direct click */}
+    }
+    const stream=await access;
+    if(run!==r){release(stream);return;}
+    if(stream.getVideoTracks().length)r.camera=new MediaStream(stream.getVideoTracks());
+    if(stream.getAudioTracks().length)r.mic=new MediaStream(stream.getAudioTracks());
+  }catch(e){
+    if(run!==r)return;
+    const videoWanted=chosen.some(id=>id!=="audio"),audio=!!rows.audio;
+    const device=videoWanted?(audio?"Camera and microphone":"Camera"):"Microphone";
+    const reason=deviceError(e,device);
+    for(const id of chosen)status(r,id,"unavailable",reason);
+    finishSetup(r,reason);return;
   }
+  setupNote.textContent="Loading the selected checks. Keep this tab open.";
+  await Promise.all([cameraRun(r,file),audioRun(r)]);
+  if(run!==r)return;
+  if(setupStage(r.rows)!=="ready"){
+    finishSetup(r,"Some checks did not finish loading. Check their status and try again.");return;
+  }
+  summary.textContent="All selected checks ready";phase(summary.textContent,"ready");
+  r.readyTimer=setTimeout(()=>beginCalibration(r),750);
+}
+function beginCalibration(r){
+  if(run!==r)return;
+  r.calibrating=true;
+  const needsGaze=!!r.rows.gaze,needsAudio=!!r.rows.audio;
+  if(needsGaze || needsAudio){
+    summary.textContent="Calibrating · monitoring has not started";phase(summary.textContent,"calibrating");
+    setupNote.textContent=[needsGaze?"Look at the center with eyes open.":"",needsAudio?"Stay quiet for the microphone calibration.":""].filter(Boolean).join(" ");
+    if(needsGaze){status(r,"gaze","calibrating","Look straight ahead · 0 / "+CALIBRATION);showGuide(r,"Keep your face centered and eyes open.");}
+    if(needsAudio)status(r,"audio","calibrating","Stay quiet · measuring background sound");
+    r.calibrationTimer=setTimeout(()=>{
+      if(run!==r || !r.pending)return;
+      const name=needsGaze&&!r.calibrated?"gaze":"audio";
+      unavailable(r,name,name==="gaze"?"Gaze calibration did not finish. Center your face in good light and try again.":"Microphone calibration did not finish. Check the microphone and try again.");
+    },90000);
+  }
+  if(r.camera?.active)scheduleFrame(r);
+  maybeStartMonitoring(r);
+}
+function maybeStartMonitoring(r){
+  if(run!==r || !r.pending || !r.calibrating || setupStage(r.rows,r.calibrating,r.calibrated,r.audioCalibrated)!=="monitoring")return;
+  clearTimeout(r.calibrationTimer);
+  r.pending=false;r.calibrating=false;r.startAt=performance.now();r.signalTimes={};
+  report={schema_version:2,mode:"real-on-device",started:new Date().toISOString(),ended:null,modules:r.rows,events:[],omitted:0};
+  const waiting={gaze:"Gaze calibrated · waiting for a new frame",objects:"Waiting for a video sample",audio:"Microphone calibrated · waiting for a reading",
+    identity:"Reference ready · face the camera",liveness:"Face the camera to start the liveness challenge"};
+  for(const id of r.ids)status(r,id,"waiting",waiting[id]);
+  reference.value="";updateSetup();
+  setupNote.textContent="Selected checks are ready. Monitoring has started.";
+  summary.textContent="Session in progress · "+r.ids.length+" selected";phase("Monitoring started","monitoring");
+  record(r,"system","info","Live session started after preparation and calibration");
+  if(r.camera?.active)source.textContent="● Live webcam";
 }
 saveReport.addEventListener("click",()=>{
   if(!report?.ended)return;

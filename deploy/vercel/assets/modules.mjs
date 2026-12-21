@@ -146,3 +146,24 @@ export function previewOutcome(rows,times,now,objectWarning=false){
     && ["active","passed"].includes(row.state) && fresh(id,row) && (id!=="identity" || identityMatched));
   return {tone:danger?"danger":clear?"clear":"neutral",identityMatched,identityFailure};
 }
+
+export function setupStage(rows,calibrating=false,gazeReady=false,audioReady=false){
+  const items=Object.values(rows);
+  if(items.some(row=>row.state==="unavailable"))return "blocked";
+  if(!items.length || items.some(row=>row.state==="starting"))return "loading";
+  if(!calibrating)return items.every(row=>row.state==="ready")?"ready":"loading";
+  return (rows.gaze && !gazeReady) || (rows.audio && !audioReady)?"calibrating":"monitoring";
+}
+
+export function deviceError(error,device){
+  const name=error?.name;
+  if(["NotAllowedError","PermissionDeniedError","SecurityError"].includes(name))
+    return device+" access is blocked. Open this page directly in Chrome, allow access in Site settings, and check Android app permissions.";
+  if(["NotFoundError","DevicesNotFoundError"].includes(name))return device+" not found on this device.";
+  if(["NotReadableError","TrackStartError","AbortError"].includes(name))
+    return device+" could not open. Close other apps or tabs using it and try again.";
+  if(name==="InvalidStateError")return "Open this tab in the foreground before starting "+device.toLowerCase()+".";
+  if(name==="OverconstrainedError")return device+" is available, but its settings are not supported.";
+  if(/^No response|^Camera (?:was allowed|is allowed|preview)|^Microphone audio|^This browser/.test(error?.message??""))return error.message;
+  return device+" could not start"+(name && name!=="Error"?" ("+name+")":"")+". Try opening the page in Chrome.";
+}

@@ -31,3 +31,16 @@ h3{margin:0;font-size:.9rem}.intro{max-width:64ch}.setup{margin-bottom:14px}.cho
 .identity-ok{border-color:#a5f1cc;background:#104536;color:#c2ffe0}
 .identity-failed{border-color:#ff8c98;background:#571c2a;color:#fff3f4}
 .identity-mark[hidden]{display:none}
+
+.result[data-state="ready"] .module-indicator {
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, .14);
+  border: 1px solid rgba(110, 231, 183, .4);
+  border-radius: 999px;
+  padding: .22rem .62rem;
+}
+
+.setup-stage { color: var(--muted); font-size: .82rem; font-weight: 750; margin: .7rem 0 0; }
+.setup-stage:is([data-stage="ready"],[data-stage="monitoring"]) { color: var(--mint); }
+.setup-stage[data-stage="calibrating"] { color: #ffe0a4; }
+.setup-stage[data-stage="blocked"] { color: #ffe0e3; }
