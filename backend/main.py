@@ -1,282 +1,262 @@
-import os
-from pathlib import Path
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse
-from fastapi.templating import Jinja2Templates
-from fastapi.middleware.cors import CORSMiddleware
+"""Private, single-workstation exam monitoring and human review."""
+import atexit
+import csv
+import io
+import ipaddress
 import subprocess
 import sys
-from pydantic import BaseModel
-
-
-BASE_DIR = Path(__file__).resolve().parent.parent
-REPORTS_DIR = BASE_DIR / "reports" / "exams"
-
-exam_process = None
-
-
-class StartExamRequest(BaseModel):
-    student_id: str
-    exam_id: str
-    enable_face: bool = True
-
-app = FastAPI(
-    title="AI Exam Proctoring Backend",
-    description="FastAPI backend for exam proctoring reports and dashboard",
-    version="1.0.0"
-)
-
-templates = Jinja2Templates(directory=str(BASE_DIR / "backend" / "templates"))
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
-def safe_path(path: Path) -> Path:
-    """
-    جلوگیری از دسترسی به فایل‌های بیرون از reports
-    """
-    resolved_path = path.resolve()
-    reports_root = REPORTS_DIR.resolve()
-
-    if not str(resolved_path).startswith(str(reports_root)):
-        raise HTTPException(status_code=403, detail="Access denied")
-
-    return resolved_path
-
-
-def get_log_path(exam_id: str, student_id: str) -> Path:
-    return REPORTS_DIR / exam_id / student_id / "log.txt"
-
-
-def get_screenshots_dir(exam_id: str, student_id: str) -> Path:
-    return REPORTS_DIR / exam_id / student_id / "screenshots"
-
-
-def read_log_file(exam_id: str, student_id: str) -> str:
-    log_path = safe_path(get_log_path(exam_id, student_id))
-
-    if not log_path.exists():
-        return ""
-
-    with open(log_path, "r", encoding="utf-8") as file:
-        return file.read()
-
-
-def count_alerts(log_text: str) -> dict:
-    return {
-        "system_start": log_text.count("SYSTEM_START"),
-        "system_end": log_text.count("SYSTEM_END"),
-        "eye_warnings": log_text.count("EYE_WARNING"),
-        "object_warnings": log_text.count("OBJECT_WARNING"),
-        "face_warnings": log_text.count("FACE_WARNING"),
-        "face_errors": log_text.count("FACE_ERROR"),
-        "system_errors": log_text.count("ERROR"),
-        "total_warnings": (
-            log_text.count("EYE_WARNING")
-            + log_text.count("OBJECT_WARNING")
-            + log_text.count("FACE_WARNING")
-            + log_text.count("FACE_ERROR")
-        )
-    }
-
-
-def get_risk_level(total_warnings: int) -> str:
-    if total_warnings == 0:
-        return "Normal"
-    elif total_warnings <= 3:
-        return "Low Risk"
-    elif total_warnings <= 7:
-        return "Medium Risk"
-    else:
-        return "High Risk"
-
-
-@app.get("/")
-def home():
-    return {
-        "message": "AI Exam Proctoring FastAPI Backend is running",
-        "dashboard": "/dashboard",
-        "docs": "/docs"
-    }
-
-
-@app.get("/dashboard", response_class=HTMLResponse)
-def dashboard(request: Request):
-    return templates.TemplateResponse(
-        request=request,
-        name="dashboard.html",
-        context={}
-    )
-
-
-@app.get("/api/exams")
-def get_exams():
-    if not REPORTS_DIR.exists():
-        return {
-            "exams": []
-        }
-
-    exams = []
-
-    for exam in os.listdir(REPORTS_DIR):
-        exam_path = REPORTS_DIR / exam
-
-        if exam_path.is_dir():
-            exams.append(exam)
-
-    return {
-        "exams": exams
-    }
-
-
-@app.get("/api/exams/{exam_id}/students")
-def get_students(exam_id: str):
-    exam_path = safe_path(REPORTS_DIR / exam_id)
-
-    if not exam_path.exists():
-        raise HTTPException(status_code=404, detail="Exam not found")
-
-    students = []
-
-    for student in os.listdir(exam_path):
-        student_path = exam_path / student
-
-        if student_path.is_dir():
-            students.append(student)
-
-    return {
-        "exam_id": exam_id,
-        "students": students
-    }
-
-
-@app.get("/api/reports/{exam_id}/{student_id}")
-def get_student_report(exam_id: str, student_id: str):
-    student_report_path = safe_path(REPORTS_DIR / exam_id / student_id)
-
-    if not student_report_path.exists():
-        raise HTTPException(status_code=404, detail="Student report not found")
-
-    log_text = read_log_file(exam_id, student_id)
-    alert_counts = count_alerts(log_text)
-    screenshots = get_student_screenshots(exam_id, student_id)
-
-    risk_level = get_risk_level(alert_counts["total_warnings"])
-
-    return {
-        "exam_id": exam_id,
-        "student_id": student_id,
-        "risk_level": risk_level,
-        "alert_counts": alert_counts,
-        "log_text": log_text,
-        "screenshots": screenshots["screenshots"]
-    }
-
-
-@app.get("/api/reports/{exam_id}/{student_id}/screenshots")
-def get_student_screenshots(exam_id: str, student_id: str):
-    screenshots_dir = safe_path(get_screenshots_dir(exam_id, student_id))
-
-    if not screenshots_dir.exists():
-        return {
-            "exam_id": exam_id,
-            "student_id": student_id,
-            "screenshots": []
-        }
-
-    screenshots = []
-
-    for filename in os.listdir(screenshots_dir):
-        if filename.lower().endswith((".jpg", ".jpeg", ".png")):
-            screenshots.append({
-                "filename": filename,
-                "url": f"/api/screenshots/{exam_id}/{student_id}/{filename}"
-            })
-
-    return {
-        "exam_id": exam_id,
-        "student_id": student_id,
-        "screenshots": screenshots
-    }
-
-
-@app.get("/api/screenshots/{exam_id}/{student_id}/{filename}")
-def get_screenshot(exam_id: str, student_id: str, filename: str):
-    image_path = safe_path(REPORTS_DIR / exam_id / student_id / "screenshots" / filename)
-
-    if not image_path.exists():
-        raise HTTPException(status_code=404, detail="Screenshot not found")
-
-    return FileResponse(image_path)
-
-
-@app.post("/api/proctoring/start")
-def start_proctoring(request: StartExamRequest):
-    global exam_process
-
-    if exam_process is not None and exam_process.poll() is None:
-        raise HTTPException(
-            status_code=400,
-            detail="An exam proctoring session is already running."
-        )
-
-    command = [
-        sys.executable,
-        str(BASE_DIR / "run_exam.py"),
-        "--student-id",
-        request.student_id,
-        "--exam-id",
-        request.exam_id
-    ]
-
-    if not request.enable_face:
-        command.append("--disable-face")
-
-    exam_process = subprocess.Popen(
-        command,
-        cwd=str(BASE_DIR)
-    )
-
-    return {
-        "message": "Exam proctoring started",
-        "student_id": request.student_id,
-        "exam_id": request.exam_id,
-        "enable_face": request.enable_face
-    }
-
-
-@app.post("/api/proctoring/stop")
-def stop_proctoring():
-    global exam_process
-
-    if exam_process is None or exam_process.poll() is not None:
-        return {
-            "message": "No running exam proctoring session."
-        }
-
-    exam_process.terminate()
-    exam_process = None
-
-    return {
-        "message": "Exam proctoring stopped."
-    }
-
-
-@app.get("/api/proctoring/status")
-def proctoring_status():
-    global exam_process
-
-    if exam_process is not None and exam_process.poll() is None:
-        return {
-            "running": True
-        }
-
-    return {
-        "running": False
-    }
+import threading
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from backend.runtime import BASE, ID, IMAGE, ROOT, SID, event_rows, load, now, save
+
+STATIC = Path(__file__).parent / "static"
+
+
+class StartRequest(BaseModel):
+    mode: Literal["demo", "camera"] = "demo"
+    exam_id: str = Field("DEMO-001", min_length=1, max_length=40)
+    student_id: str = Field("CANDIDATE-01", min_length=1, max_length=40)
+    camera_index: int = Field(0, ge=0, le=8)
+    consent: bool = False
+    evidence: bool = False
+    gaze: bool = True
+    objects: bool = True
+    identity: bool = False
+    liveness: bool = False
+    audio: bool = False
+
+
+class Supervisor:
+    def __init__(self, root):
+        self.root = root
+        self.lock = threading.RLock()
+        self.proc = None
+        self.current = None
+
+    def folder(self, sid):
+        folder = self.root / sid
+        if not SID.fullmatch(sid) or folder.is_symlink() or not (folder / "session.json").is_file():
+            raise HTTPException(404, "Session not found.")
+        return folder
+
+    def _reap(self):
+        if self.proc is None or self.proc.poll() is None:
+            return
+        folder = self.root / self.current
+        if self.proc.stdin:
+            self.proc.stdin.close()
+        if not (folder / "outcome.json").exists():
+            save(folder / "outcome.json", {"state": "failed", "ended": now(),
+                 "error": f"Capture process exited without a report (code {self.proc.returncode})."})
+        (folder / "preview.jpg").unlink(missing_ok=True)
+        self.proc = self.current = None
+
+    def start(self, request):
+        with self.lock:
+            self._reap()
+            if self.proc is not None:
+                raise HTTPException(409, "Stop the current session before starting another.")
+            if not all(ID.fullmatch(value) for value in (request.exam_id, request.student_id)):
+                raise HTTPException(422, "Use 1–40 letters, digits, underscores or hyphens, starting with a letter or digit.")
+            if request.mode == "camera" and not request.consent:
+                raise HTTPException(422, "Confirm that the participant was informed and agreed to monitoring.")
+            sid = uuid4().hex
+            self.root.mkdir(parents=True, exist_ok=True)
+            folder = self.root / sid
+            folder.mkdir(mode=0o700)
+            config = request.model_dump(exclude={"consent"})
+            if request.mode == "demo":
+                config["evidence"] = False
+            save(folder / "session.json", {**config, "id": sid, "started": now()})
+            try:
+                with (folder / "worker.log").open("wb") as output:
+                    self.proc = subprocess.Popen(
+                        [sys.executable, "-m", "backend.worker", str(folder.resolve())],
+                        cwd=BASE, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
+                    )
+            except OSError as exc:
+                save(folder / "outcome.json", {"state": "failed", "ended": now(),
+                                               "error": "The capture worker could not start."})
+                raise HTTPException(503, "The capture worker could not start.") from exc
+            self.current = sid
+            return self.status(sid)
+
+    def status(self, sid):
+        with self.lock:
+            self._reap()
+            folder = self.folder(sid)
+            config = load(folder / "session.json")
+            active = sid == self.current
+            live = load(folder / "live.json") if (folder / "live.json").exists() else None
+            outcome = load(folder / "outcome.json") if (folder / "outcome.json").exists() else None
+            if active:
+                age = (datetime.now(timezone.utc) -
+                       datetime.fromisoformat(live["updated"] if live else config["started"])).total_seconds()
+                state = "stopping" if (folder / "stop").exists() else (
+                    ("waiting" if age > 6 else "live") if live else
+                    ("waiting" if age > 30 else "starting"))
+                return {**config, "state": state, "live": live, "active": True, "error": None}
+            return {**config, **(outcome or {"state": "failed", "error": "The server was interrupted."}),
+                    "active": False, "live": live}
+
+    def stop(self, sid):
+        with self.lock:
+            self._reap()
+            folder = self.folder(sid)
+            if self.current != sid:
+                return self.status(sid)
+            (folder / "stop").touch()
+            try:
+                self.proc.wait(timeout=7)
+            except subprocess.TimeoutExpired:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+                    self.proc.wait(timeout=2)
+            return self.status(sid)
+
+    def close(self):
+        with self.lock:
+            self._reap()
+            if self.current:
+                self.stop(self.current)
+
+
+def sheet_value(value):
+    return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value
+
+
+def create_app(root=ROOT):
+    store = Supervisor(Path(root))
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        yield
+        store.close()
+
+    app = FastAPI(title="Exam Monitor", version="2.0.0", lifespan=lifespan)
+    app.state.supervisor = store
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):
+        try:
+            peer = request.client and ipaddress.ip_address(request.client.host)
+            remote = not peer or not peer.is_loopback
+        except ValueError:
+            remote = True
+        if remote:
+            return JSONResponse({"detail": "This dashboard is local only."}, status_code=403)
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            expected = f"{request.url.scheme}://{request.headers.get('host')}"
+            origin = request.headers.get("origin")
+            if request.headers.get("x-proctor-request") != "1" or (
+                    origin is not None and origin != expected):
+                return JSONResponse({"detail": "Use the local dashboard to control capture."}, status_code=403)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if request.url.path != "/docs":
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; img-src 'self'; style-src 'self'; "
+                "script-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+        return response
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/dashboard", include_in_schema=False)
+    def dashboard():
+        return FileResponse(STATIC / "index.html")
+
+    @app.get("/api/health")
+    def health():
+        return {"status": "ok", "scope": "local"}
+
+    @app.get("/api/sessions")
+    def list_sessions():
+        with store.lock:
+            store._reap()
+            if not store.root.exists():
+                return {"sessions": [], "active": None}
+            sessions = [store.status(p.name) for p in store.root.iterdir()
+                        if SID.fullmatch(p.name) and not p.is_symlink() and (p / "session.json").is_file()]
+            sessions.sort(key=lambda row: row["started"], reverse=True)
+            return {"sessions": sessions, "active": store.current}
+
+    @app.post("/api/sessions", status_code=201)
+    def start(request: StartRequest):
+        return store.start(request)
+
+    @app.get("/api/sessions/{sid}")
+    def session(sid: str):
+        return store.status(sid)
+
+    @app.post("/api/sessions/{sid}/stop")
+    def stop(sid: str):
+        return store.stop(sid)
+
+    @app.get("/api/sessions/{sid}/events")
+    def events(sid: str):
+        return {"events": event_rows(store.folder(sid))}
+
+    @app.get("/api/sessions/{sid}/preview")
+    def preview(sid: str):
+        with store.lock:
+            state = store.status(sid)
+            if not state["active"] or state["state"] != "live" or state["mode"] != "camera":
+                raise HTTPException(404, "Live camera preview is not available.")
+            try:
+                jpeg = (store.folder(sid) / "preview.jpg").read_bytes()
+            except FileNotFoundError:
+                raise HTTPException(404, "Preview is not ready.")
+            return Response(jpeg, media_type="image/jpeg")
+
+    @app.get("/api/sessions/{sid}/evidence/{name}")
+    def evidence(sid: str, name: str):
+        folder = store.folder(sid)
+        images = folder / "screenshots"
+        path = images / name
+        if (not IMAGE.fullmatch(name) or images.is_symlink() or path.is_symlink()
+                or not path.is_file() or not load(folder / "session.json")["evidence"]):
+            raise HTTPException(404, "Evidence not available.")
+        return FileResponse(path, media_type="image/jpeg")
+
+    @app.get("/api/sessions/{sid}/export")
+    def export(sid: str, format: Literal["csv", "json"] = "csv"):
+        state = store.status(sid)
+        rows = event_rows(store.folder(sid))
+        name = f"{state['exam_id']}-{sid[:8]}.{format}"
+        headers = {"Content-Disposition": f'attachment; filename="{name}"'}
+        if format == "json":
+            return JSONResponse({"session": state, "events": rows,
+                                 "notice": "Signals are not findings of misconduct."}, headers=headers)
+        output = io.StringIO(newline="")
+        writer = csv.writer(output)
+        keys = ("time", "code", "category", "severity", "message", "image")
+        writer.writerow(("exam_id", "student_id", "mode", *keys))
+        for row in rows:
+            writer.writerow(sheet_value(str(value or "")) for value in
+                            (state["exam_id"], state["student_id"], state["mode"], *(row[k] for k in keys)))
+        return Response("\ufeff" + output.getvalue(), media_type="text/csv", headers=headers)
+
+    return app
+
+
+app = create_app()
+atexit.register(app.state.supervisor.close)

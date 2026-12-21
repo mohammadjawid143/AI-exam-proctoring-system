@@ -1,5 +1,7 @@
 import cv2
+from pathlib import Path
 import queue
+import time
 import threading
 import traceback
 from datetime import datetime
@@ -25,7 +27,8 @@ class LatestFrameWorker:
 
     def stop(self):
         self.stop_event.set()
-        self.thread.join(timeout=2)
+        if self.thread.ident is not None:
+            self.thread.join(timeout=2)
 
     def submit(self, frame):
         if frame is None:
@@ -38,7 +41,7 @@ class LatestFrameWorker:
                 pass
 
         try:
-            self.frame_queue.put_nowait(frame.copy())
+            self.frame_queue.put_nowait((frame.copy(), time.monotonic()))
         except queue.Full:
             pass
 
@@ -53,12 +56,15 @@ class LatestFrameWorker:
     def _run(self):
         while not self.stop_event.is_set():
             try:
-                frame = self.frame_queue.get(timeout=0.1)
+                frame, captured_at = self.frame_queue.get(timeout=0.1)
             except queue.Empty:
                 continue
 
             try:
+                evidence_frame = frame.copy()
                 result = self.process_func(frame)
+                if isinstance(result, dict):
+                    result = {**result, "evidence_frame": evidence_frame, "captured_at": captured_at}
 
                 with self.result_lock:
                     self.latest_result = result
@@ -85,7 +91,8 @@ class AsyncReportWorker:
 
     def stop(self):
         self.stop_event.set()
-        self.thread.join(timeout=5)
+        if self.thread.ident is not None:
+            self.thread.join(timeout=5)
 
     def log(self, log_path, alert_type, message):
         self.queue.put({
@@ -126,11 +133,14 @@ class AsyncReportWorker:
                     )
 
                 elif item["type"] == "screenshot":
-                    cv2.imwrite(
-                        item["image_path"],
-                        item["frame"],
-                        [cv2.IMWRITE_JPEG_QUALITY, 85]
-                    )
+                    path = Path(item["image_path"])
+                    temp = path.with_name(f".{path.stem}.tmp.jpg")
+                    try:
+                        if not cv2.imwrite(str(temp), item["frame"], [cv2.IMWRITE_JPEG_QUALITY, 85]):
+                            raise IOError("Screenshot could not be encoded")
+                        temp.replace(path)
+                    finally:
+                        temp.unlink(missing_ok=True)
 
             except Exception as error:
                 print("AsyncReportWorker error:", error)

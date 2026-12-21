@@ -3,8 +3,6 @@ import cv2
 import time
 from datetime import datetime
 
-from eye_tracking.eye_tracker import EyeTracker
-from object_detection.cheating_object_detector import CheatingObjectDetector
 from core.async_workers import LatestFrameWorker, AsyncReportWorker
 
 
@@ -128,13 +126,16 @@ class ProctoringSystem:
         enable_object=True,
         enable_audio=True,
         enable_liveness=None,
+        report_dir=None,
+        capture_evidence=True,
     ):
         self.student_id = student_id
         self.exam_id = exam_id
+        self.capture_evidence = capture_evidence
 
         self.enable_face = enable_face
-        self.enable_eye = enable_eye
-        self.enable_object = enable_object
+        self.enable_eye = self.requested_gaze = enable_eye
+        self.enable_object = self.requested_objects = enable_object
         self.enable_audio = enable_audio
 
         # Backward compatibility:
@@ -145,7 +146,7 @@ class ProctoringSystem:
             self.enable_liveness = enable_liveness
 
         # Report folders.
-        self.base_report_dir = os.path.join(
+        self.base_report_dir = report_dir or os.path.join(
             "reports",
             "exams",
             self.exam_id,
@@ -157,7 +158,9 @@ class ProctoringSystem:
             "screenshots"
         )
 
-        os.makedirs(self.screenshot_dir, exist_ok=True)
+        os.makedirs(self.base_report_dir, exist_ok=True)
+        if self.capture_evidence:
+            os.makedirs(self.screenshot_dir, exist_ok=True)
 
         self.log_path = os.path.join(
             self.base_report_dir,
@@ -177,6 +180,7 @@ class ProctoringSystem:
         self.last_eye_ratio = 0.0
         self.last_eye_warning = False
         self.eye_warning_start = None
+        self.last_eye_sample = None
         self.eye_warning_seconds = 5
 
         # Object cached values.
@@ -281,6 +285,8 @@ class ProctoringSystem:
                 }
             }
 
+            from eye_tracking.eye_tracker import EyeTracker
+
             self.eye_tracker = EyeTracker(eye_config)
             self.last_gaze_direction = "Eye system ready"
 
@@ -307,42 +313,18 @@ class ProctoringSystem:
             return
 
         try:
-            # Prefer YOLO small model for better accuracy.
-            # Fall back to nano model if yolo11s.pt is not available.
-            try:
-                self.object_detector = CheatingObjectDetector(
-                    model_path="yolo11s.pt",
-                    confidence_threshold=0.40,
-                    img_size=_OBJECT_RES,
-                    skip_frames=1,
-                    show_only_relevant=True,
-                )
+            from object_detection.cheating_object_detector import CheatingObjectDetector
 
-            except TypeError:
-                self.object_detector = CheatingObjectDetector(
-                    model_path="yolo11s.pt",
-                    confidence_threshold=0.40,
-                    img_size=_OBJECT_RES,
-                    skip_frames=1,
-                )
-
-            except Exception:
-                try:
-                    self.object_detector = CheatingObjectDetector(
-                        model_path="yolo11n.pt",
-                        confidence_threshold=0.40,
-                        img_size=_OBJECT_RES,
-                        skip_frames=1,
-                        show_only_relevant=True,
-                    )
-
-                except TypeError:
-                    self.object_detector = CheatingObjectDetector(
-                        model_path="yolo11n.pt",
-                        confidence_threshold=0.40,
-                        img_size=_OBJECT_RES,
-                        skip_frames=1,
-                    )
+            # Reuse explicitly supplied local weights before requesting a model download.
+            candidates = ("yolo11s.pt", "yolo11n.pt", "models/yolo11s.pt", "models/yolo11n.pt")
+            model_path = next((path for path in candidates if os.path.isfile(path)), "yolo11n.pt")
+            self.object_detector = CheatingObjectDetector(
+                model_path=model_path,
+                confidence_threshold=0.40,
+                img_size=_OBJECT_RES,
+                skip_frames=1,
+                show_only_relevant=True,
+            )
 
             self.log_alert(
                 "OBJECT_SYSTEM_READY",
@@ -581,6 +563,12 @@ class ProctoringSystem:
         if not data:
             return
 
+        sample = data["captured_at"]
+        if self.last_eye_sample is not None and sample <= self.last_eye_sample:
+            return
+        if self.last_eye_sample is not None and sample - self.last_eye_sample > 2:
+            self.eye_warning_start = None
+        self.last_eye_sample = sample
         gaze = data.get("gaze", "center")
         ratio = data.get("ratio", 0.0)
 
@@ -595,16 +583,16 @@ class ProctoringSystem:
 
         if gaze in suspicious:
             if self.eye_warning_start is None:
-                self.eye_warning_start = time.time()
+                self.eye_warning_start = sample
 
-            elapsed = time.time() - self.eye_warning_start
+            elapsed = sample - self.eye_warning_start
 
             if elapsed >= self.eye_warning_seconds:
                 self.last_eye_warning = True
 
                 if self.should_log("EYE_WARNING", cooldown_seconds=8):
                     screenshot_path = self.save_screenshot(
-                        frame,
+                        data.get("evidence_frame"),
                         "eye_warning"
                     )
 
@@ -660,7 +648,7 @@ class ProctoringSystem:
                     object_text = "Suspicious object"
 
                 screenshot_path = self.save_screenshot(
-                    frame,
+                    data.get("evidence_frame"),
                     "object_warning"
                 )
 
@@ -697,7 +685,7 @@ class ProctoringSystem:
         if not result.get("verified", False):
             if self.should_log("FACE_WARNING", cooldown_seconds=10):
                 screenshot_path = self.save_screenshot(
-                    frame,
+                    data.get("evidence_frame"),
                     "face_warning"
                 )
 
@@ -740,7 +728,7 @@ class ProctoringSystem:
         if result.get("warning"):
             if self.should_log("LIVENESS_WARNING", cooldown_seconds=10):
                 screenshot_path = self.save_screenshot(
-                    frame,
+                    data.get("evidence_frame"),
                     "liveness_warning"
                 )
 
@@ -1111,7 +1099,9 @@ class ProctoringSystem:
         """
         Save violation screenshot asynchronously.
         """
-        current_time = datetime.now().strftime("%Y%m%d_%H%M%S")
+        if not self.capture_evidence or frame is None:
+            return "unavailable"
+        current_time = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         filename = f"{alert_type}_{current_time}.jpg"
         path = os.path.join(self.screenshot_dir, filename)
 
@@ -1159,20 +1149,28 @@ class ProctoringSystem:
     # Main loop
     # --------------------------------------------------
 
-    def run(self):
+    def run(self, *, preview=None, should_stop=lambda: False, camera_index=0):
         """
         Start the real-time proctoring loop.
         """
-        cap = cv2.VideoCapture(0)
+        cap = cv2.VideoCapture(camera_index)
 
         if not cap.isOpened():
-            print("Error: Camera could not be opened.")
-            return
+            cap.release()
+            raise RuntimeError("Camera could not be opened. Check permissions, camera index, and other apps.")
 
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
+        try:
+            self._run_camera(cap, preview, should_stop)
+        finally:
+            cap.release()
+            if preview is None:
+                cv2.destroyAllWindows()
+
+    def _run_camera(self, cap, preview, should_stop):
         # Start workers.
         self.report_worker.start()
 
@@ -1186,11 +1184,20 @@ class ProctoringSystem:
                 worker.start()
 
         if self.enable_audio and self.audio_detector is not None:
-            self.audio_detector.start()
+            try:
+                self.audio_detector.start()
+                if not self.audio_detector.running:
+                    raise RuntimeError(self.audio_detector.status)
+            except Exception as error:
+                self.audio_detector.stop()
+                self.audio_detector = None
+                self.last_audio_status = f"Microphone unavailable: {error}"
+                self.log_alert("AUDIO_ERROR", self.last_audio_status)
 
         print("AI Exam Proctoring System started.")
-        print("Press 'q' to quit.")
-        print("Press 'r' to reset eye calibration.")
+        if preview is None:
+            print("Press 'q' to quit.")
+            print("Press 'r' to reset eye calibration.")
         print(f"Report path: {self.base_report_dir}")
 
         self.log_alert(
@@ -1199,12 +1206,17 @@ class ProctoringSystem:
         )
 
         try:
-            while True:
+            missing_reads = 0
+            while not should_stop():
                 ret, frame = cap.read()
 
                 if not ret:
-                    print("Error: Could not read frame.")
-                    break
+                    missing_reads += 1
+                    if missing_reads >= 15:
+                        raise RuntimeError("Camera stopped delivering frames.")
+                    time.sleep(0.07)
+                    continue
+                missing_reads = 0
 
                 self.frame_count += 1
                 frame_count = self.frame_count
@@ -1272,9 +1284,12 @@ class ProctoringSystem:
                 # 3. Draw dashboard and boxes
                 # -----------------------------------
 
+                self._update_fps()
+                if preview is not None:
+                    preview(_resize_max(frame, _DISPLAY_W), self.monitor_status())
+                    continue
                 self.draw_object_boxes(frame)
                 self.draw_dashboard(frame)
-                self._update_fps()
 
                 # -----------------------------------
                 # 4. Display frame
@@ -1324,5 +1339,32 @@ class ProctoringSystem:
             if self.report_worker is not None:
                 self.report_worker.stop()
 
-            cap.release()
-            cv2.destroyAllWindows()
+
+    def monitor_status(self):
+        """Signals are observations for review, not findings of misconduct."""
+        def signal(enabled, ready, label, warning=False, detail=""):
+            unavailable = enabled and not ready
+            return {
+                "state": "unavailable" if unavailable else "disabled" if not enabled
+                else "attention" if warning else "ready",
+                "label": str(label),
+                "detail": str(detail),
+            }
+        return {
+            "fps": round(self._fps, 1),
+            "frame": self.frame_count,
+            "signals": {
+                "gaze": signal(self.requested_gaze, self.eye_worker is not None,
+                               self.last_gaze_direction, self.last_eye_warning),
+                "objects": signal(self.requested_objects, self.object_worker is not None,
+                                  "Objects flagged" if self.last_object_warning else "Monitoring",
+                                  self.last_object_warning, f"{self.last_person_count} people detected"),
+                "identity": signal(self.enable_face, self.face_available, self.last_face_status,
+                                   any(word in self.last_face_status.lower()
+                                       for word in ("unknown", "no face", "multiple", "error", "not verified"))),
+                "liveness": signal(self.enable_liveness, self.liveness_available,
+                                   self.last_liveness_status, self.last_liveness_warning),
+                "audio": signal(self.enable_audio, self.audio_detector is not None, self.last_audio_status,
+                                self.last_audio_warning, f"{self.last_audio_db:.1f} dB"),
+            },
+        }
