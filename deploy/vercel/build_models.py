@@ -43,6 +43,7 @@ ASSETS = {
     "ort/ort.wasm.min.mjs": (49856, "69751720f611e37d1ce2fa3c6ebaa80f949014752636c5f8887a63d40feadcc7"),
     "tf/tfjs-backend-wasm-simd.wasm": (424594, "77ebb28a6d34f371dbbf2086b7f2de8994acd8ea5a3cf1fa24d2c26c840cac7b"),
     "tf/tfjs-backend-wasm.wasm": (311123, "70a5d516060464e5269f01c74bac1772d6b8ab6cb612acf16b5cdaf61f78d892"),
+    "yolo/yolo26n.onnx": (9941957, "05a95081a48eabb41e8b7bcf4078f9ca4694fc080393417551203ad66e30569e"),
     "yolo/yolo26s.onnx": (38291130, "5f19621d5473aff7d74eb7930853afb2fbd9510d42194ceb0b142c418de9f954"),
 }
 

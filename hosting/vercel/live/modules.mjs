@@ -1,5 +1,5 @@
 export const names={gaze:"Eye gaze",objects:"Object detection",audio:"Audio monitoring",identity:"Face verification",liveness:"Liveness challenge"};
-export const methods={gaze:"MediaPipe Face Mesh, calibrated iris/head tracking",objects:"YOLO26s (COCO) · phone, book, laptop, remote, TV",audio:"Calibrated microphone sound level (not speech recognition)",identity:"SSD MobileNet V1 + 68 landmarks, local one-to-one face comparison",liveness:"Active blink and head-turn challenge (not a passive anti-spoof model)"};
+export const methods={gaze:"MediaPipe Face Mesh, calibrated iris/head tracking",objects:"YOLO26 (COCO) · phone, book, laptop, remote, TV",audio:"Calibrated microphone sound level (not speech recognition)",identity:"SSD MobileNet V1 + 68 landmarks, local one-to-one face comparison",liveness:"Active blink and head-turn challenge (not a passive anti-spoof model)"};
 export const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
 export function reportOutcome(rows,events,totalReview=null){
   const measured=rows.filter(x=>x.observed && ["active","delayed","passed"].includes(x.state)).length;
@@ -167,3 +167,13 @@ export function deviceError(error,device){
   if(/^No response|^Camera (?:was allowed|is allowed|preview)|^Microphone audio|^This browser/.test(error?.message??""))return error.message;
   return device+" could not start"+(name && name!=="Error"?" ("+name+")":"")+". Try opening the page in Chrome.";
 }
+
+
+// Use only coarse, local hints; quality mode in Auto must also pass a real
+// inference probe on a synthetic frame before an exam starts.
+export function chooseObjectVariant(profile,{mobile=false,cores=0,memory=0,saveData=false}={}){
+  if(profile==="lite" || profile==="quality")return profile;
+  return !mobile && !saveData && cores>=8 && (!memory || memory>=8)?"quality":"lite";
+}
+export const keepQuality=inferenceMs=>Number.isFinite(inferenceMs) && inferenceMs>=0 && inferenceMs<=1200;
+export const objectModelNames=Object.freeze({lite:"YOLO26n",quality:"YOLO26s"});

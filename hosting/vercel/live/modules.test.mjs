@@ -125,3 +125,18 @@ test("camera permission, busy hardware and no video produce distinct guidance",a
   assert.match(deviceError({name:"NotReadableError"},"Camera"),/Close other apps/);
   assert.match(deviceError({message:"Camera was allowed, but no video frames arrived."},"Camera"),/no video frames/);
 });
+
+test("automatic object profile uses safe capabilities and a warm speed check",async()=>{
+  const {chooseObjectVariant,keepQuality}=await import("./modules.mjs");
+  assert.equal(chooseObjectVariant("auto",{mobile:true,cores:16,memory:16}),"lite");
+  assert.equal(chooseObjectVariant("auto",{cores:4,memory:16}),"lite");
+  assert.equal(chooseObjectVariant("auto",{cores:12,memory:4}),"lite");
+  assert.equal(chooseObjectVariant("auto",{cores:12,memory:16,saveData:true}),"lite");
+  assert.equal(chooseObjectVariant("auto",{cores:12,memory:16}),"quality");
+  assert.equal(chooseObjectVariant("auto",{}),"lite");
+  assert.equal(chooseObjectVariant("quality",{mobile:true}),"quality");
+  assert.equal(chooseObjectVariant("lite",{cores:32,memory:16}),"lite");
+  assert.equal(keepQuality(1199),true);
+  assert.equal(keepQuality(1201),false);
+  assert.equal(keepQuality(null),false);
+});

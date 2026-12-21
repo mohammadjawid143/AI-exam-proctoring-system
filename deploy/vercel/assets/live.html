@@ -18,6 +18,15 @@
 <section class="panel setup" aria-labelledby="setup-title">
 <header class="panel-head"><div><h2 id="setup-title">Choose modules</h2><p class="note">For testing with your own devices, or with a participant who has agreed.</p></div><button id="all" type="button" class="secondary">Select all</button></header>
 <div id="choices" class="choices"></div>
+<div id="object-profile-row" class="reference profile-row" hidden>
+  <label for="object-profile">Object detection performance</label>
+  <select id="object-profile" aria-describedby="profile-help">
+    <option value="auto" selected>Auto (recommended)</option>
+    <option value="lite">Lightweight · YOLO26n</option>
+    <option value="quality">Higher accuracy · YOLO26s</option>
+  </select>
+  <p class="note" id="profile-help">Auto uses the lightweight model on phones and lower-power devices. The higher-accuracy model is used only if a faster computer passes a speed check.</p>
+</div>
 <div id="reference-row" class="reference" hidden><label for="reference">Face verification reference photo</label><input id="reference" type="file" accept="image/jpeg,image/png,image/webp"><p class="note">Choose one clear, front-facing photo of the consenting participant. It stays in this browser and is cleared after starting the session.</p></div>
 <label class="consent"><input type="checkbox" id="consent"> I agree to use the selected camera and/or microphone modules on this device.</label>
 <div class="controls">

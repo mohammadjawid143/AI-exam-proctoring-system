@@ -13,7 +13,7 @@ function loadScript(url,integrity){
   return scripts.get(url);
 }
 export const loadMesh=()=>loadScript(MESH+"face_mesh.js","sha384-nKiz5QrpRlMQLw5nrZcprT7N9vmmAcIgV8TuGuep4x91V4JIPsXa+D44Wxj0guoa");
-function engine(path,type){
+function engine(path,type,init){
   const worker=new Worker("/static/"+path);
   const pending=new Map();
   let seq=0,closed=false;
@@ -34,7 +34,7 @@ function engine(path,type){
     if(closed){frame?.close();return Promise.reject(Error("Analysis worker stopped"));}
     return new Promise((resolve,reject)=>{
       const id=++seq;pending.set(id,{resolve,reject});
-      try{worker.postMessage({id,type,frame,now},frame?[frame]:[]);}
+      try{worker.postMessage({id,type,frame,now,init:type==="init"?init:undefined},frame?[frame]:[]);}
       catch(e){pending.delete(id);frame?.close();reject(e);}
     });
   }
@@ -48,7 +48,7 @@ function engine(path,type){
   }};
 }
 export const identityEngine=()=>engine("identity-worker.js","compare");
-export const objectEngine=()=>engine("object-worker.js","detect");
+export const objectEngine=(variant="lite",benchmark=false)=>engine("object-worker.js","detect",{variant,benchmark});
 export async function referenceBitmap(file){
   if(!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size>8*1024*1024) throw Error("Use a JPEG, PNG or WebP, up to 8 MB.");
   const bmp=await createImageBitmap(file);

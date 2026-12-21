@@ -9,7 +9,8 @@ test("object detection transfers the current bitmap with its capture timestamp",
   t.after(()=>{globalThis.Worker=priorWorker;globalThis.createImageBitmap=priorBitmap;});
   globalThis.createImageBitmap=async()=>bitmap;
   globalThis.Worker=class{
-    postMessage({id,type,frame,now},transfer){
+    postMessage({id,type,frame,now,init},transfer){
+      if(type==="init")assert.deepEqual(init,{variant:"quality",benchmark:true});
       if(type==="detect"){
         assert.equal(frame,bitmap);
         assert.deepEqual(transfer,[bitmap]);
@@ -19,7 +20,7 @@ test("object detection transfers the current bitmap with its capture timestamp",
     }
     terminate(){}
   };
-  const engine=objectEngine();
+  const engine=objectEngine("quality",true);
   try{
     await engine.ready;
     const video={videoWidth:320,videoHeight:240};

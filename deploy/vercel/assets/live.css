@@ -44,3 +44,7 @@ h3{margin:0;font-size:.9rem}.intro{max-width:64ch}.setup{margin-bottom:14px}.cho
 .setup-stage:is([data-stage="ready"],[data-stage="monitoring"]) { color: var(--mint); }
 .setup-stage[data-stage="calibrating"] { color: #ffe0a4; }
 .setup-stage[data-stage="blocked"] { color: #ffe0e3; }
+
+.profile-row { margin: 0 0 .65rem; }
+.profile-row select { margin-top: .3rem; max-width: 100%; color: inherit; background: #111b29;
+  border: 1px solid var(--line); border-radius: .5rem; padding: .4rem .55rem; font: inherit; }

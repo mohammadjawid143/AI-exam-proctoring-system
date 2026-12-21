@@ -67,10 +67,16 @@ consenting participant. Use **Stop session** and **Download JSON** for the combi
 | Browser module | What it measures |
 | --- | --- |
 | Eye gaze | MediaPipe iris/head tracking after 50 calibration frames. |
-| Object detection | YOLO26s COCO via ONNX Runtime Web. Repeated detections of phones, books, laptops, remote controls and TVs are flagged for review. |
+| Object detection | YOLO26n or YOLO26s COCO via ONNX Runtime Web. Repeated detections of phones, books, laptops, remote controls and TVs are flagged for review. |
 | Audio | Sustained sound above a calibrated microphone level, not speech detection or transcription. |
 | Face verification | SSD MobileNet V1, 68 landmarks, framing guidance and one-to-one comparison with the provided photo. Matches, mismatches and uncertain samples must not be treated as authentication. |
 | Liveness | Interactive blink and head-turn challenge using real landmarks, not the desktop passive anti-spoof model. |
+
+The live page offers **Auto**, **Lightweight**, and **Higher accuracy** for object detection.
+Auto starts with YOLO26n on mobile, lower-power devices, or when data saving is on. On eligible
+computers it warms up YOLO26s with a synthetic frame and falls back to YOLO26n if a second
+inference exceeds 1.2 seconds or fails. The test uses no participant image. The selected model
+is shown on its module card and in the session report; gaze and identity models are unchanged.
 
 The browser downloads pinned object and identity models and their WASM runtimes from
 the same Vercel site (under `/model-assets/v1/`). Vercel runs `python build_models.py`
@@ -103,7 +109,7 @@ desktop launcher or copy your reports, enrollments, private checkpoints, or cred
 Browser asset sources and licenses: [ONNX Runtime](https://github.com/microsoft/onnxruntime/tree/v1.23.2),
 [face-api](https://github.com/vladmandic/face-api/tree/v1.7.15),
 [TensorFlow.js](https://github.com/tensorflow/tfjs/tree/tfjs-v4.22.0), and the
-[pinned YOLO26s ONNX export (AGPL-3.0)](https://huggingface.co/besit/yolo-onnx/tree/a1aeb3042b111ffc6b3335aba96f55b83c66cb8e)
+[pinned YOLO26n and YOLO26s ONNX exports (AGPL-3.0)](https://huggingface.co/besit/yolo-onnx/tree/a1aeb3042b111ffc6b3335aba96f55b83c66cb8e)
 with [Ultralytics source and export implementation](https://github.com/ultralytics/ultralytics).
 License texts accompany the assets.
 

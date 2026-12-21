@@ -1,6 +1,6 @@
 import {prohibited,faceHint,objectAlertText} from "./vision.mjs";
 import {Gaze,CALIBRATION} from "./gaze.mjs";
-import {names,methods,reportOutcome,moduleIndicator,previewOutcome,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance,objectTiming,setupStage,deviceError} from "./modules.mjs";
+import {names,methods,reportOutcome,moduleIndicator,previewOutcome,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance,objectTiming,setupStage,deviceError,chooseObjectVariant,keepQuality,objectModelNames} from "./modules.mjs";
 import {MESH,loadMesh,objectEngine,identityEngine,referenceBitmap} from "./engines.mjs";
 
 const el=id=>document.getElementById(id);
@@ -8,6 +8,7 @@ const [video,overlay,start,stop,reset,source,placeholder,eventsList,saveReport,s
   ["camera","overlay","start","stop","reset","source","placeholder","events","export","summary","setup-note","reference","consent","all"].map(el);
 const canvas=overlay.getContext("2d"), resumeCamera=el("resume-camera"), setupStageLabel=el("setup-stage");
 const webcamPreview=el("webcam-preview"),objectAlert=el("object-alert"),identityOk=el("identity-ok"),identityFailed=el("identity-failed");
+const objectProfile=el("object-profile");
 const guide=el("gaze-guide"),guideText=el("guide-detail"),guideProgress=el("guide-progress"),guideCount=el("guide-count");
 const ids=Object.keys(names);
 const labels={center:"Centered",left:"Looking left",right:"Looking right",up:"Looking up",down:"Looking down",
@@ -36,6 +37,8 @@ const stateLabels={off:"Not selected",waiting:"Waiting",starting:"Loading",ready
 function updateSetup(){
   const wanted=selected(), locked=!!run;
   el("reference-row").hidden=!wanted.includes("identity");
+  el("object-profile-row").hidden=!wanted.includes("objects");
+  objectProfile.disabled=locked;
   all.disabled=reference.disabled=consent.disabled=locked;
   for(const id of ids) choice[id].disabled=locked;
   start.disabled=locked || !wanted.length || !consent.checked || (wanted.includes("identity") && !reference.files.length);
@@ -239,12 +242,33 @@ async function initMesh(r){
 }
 async function initObjects(r){
   if(r.rows.objects?.state!=="starting")return;
-  try{
-    const engine=objectEngine();r.objectWorker=engine;
-    await cutoff(engine.ready,175000,"Object model timed out.");
-    if(run!==r || !r.camera?.active){engine.close();return;}
-    r.objects=engine;status(r,"objects","ready","Object model ready");
-  }catch(e){r.objectWorker?.close();console.warn("Object model:",e.message);unavailable(r,"objects","Object model could not finish loading or warming up. Check your connection and try again.");}
+  const auto=r.objectProfile==="auto";
+  const mobile=navigator.userAgentData?.mobile===true || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.maxTouchPoints>1 && /Mac/i.test(navigator.platform));
+  const initial=chooseObjectVariant(r.objectProfile,{mobile,cores:navigator.hardwareConcurrency,
+    memory:navigator.deviceMemory,saveData:navigator.connection?.saveData});
+  const choices=auto && initial==="quality"?["quality","lite"]:[initial];
+  for(const variant of choices){
+    if(run!==r || !r.camera?.active)return;
+    const model=objectModelNames[variant],probe=auto && variant==="quality";
+    const fallback=variant!==initial;
+    status(r,"objects","starting",(fallback?"Switching to ":probe?"Speed-checking ":"Loading ")+model+"…");
+    let engine;
+    try{
+      engine=objectEngine(variant,probe);r.objectWorker=engine;
+      const result=await cutoff(engine.ready,probe?85000:175000,"Object model timed out.");
+      if(run!==r || !r.camera?.active){engine.close();return;}
+      if(result?.model!==model || result.variant!==variant)throw Error("Unexpected object model");
+      if(probe && !keepQuality(result.inferenceMs)){engine.close();continue;}
+      r.objects=engine;r.objectVariant=variant;
+      r.rows.objects.method=model+" (COCO) · phone, book, laptop, remote, TV";
+      status(r,"objects","ready",model+" ready · "+(variant==="lite"?"Lightweight":"Higher accuracy"),
+        {metrics:{model,profile:r.objectProfile,automatic_fallback:fallback,
+          warm_inference_ms:result.inferenceMs}});
+      return;
+    }catch(e){engine?.close();if(run!==r)return;console.warn("Object model:",model,e.message);}
+  }
+  unavailable(r,"objects","Object model could not finish loading. Check your connection or try Lightweight mode.");
 }
 async function initIdentity(r,file){
   if(r.rows.identity?.state!=="starting")return;
@@ -304,14 +328,16 @@ const objectFlags=new Set(prohibited);
 async function analyzeObjects(r,now){
   // One request in flight; take a recent frame when the worker is free.
   // Do not queue more camera frames while the worker analyzes the current one.
-  if(!r.objects || r.objectsBusy || now-(r.objectAt??-Infinity)<150 || r.rows.objects.state==="unavailable")return;
+  if(!r.objects || r.objectsBusy || now-(r.objectAt??-Infinity)<150 || now<(r.nextObjectAt??0) || r.rows.objects.state==="unavailable")return;
   r.objectAt=now;r.objectsBusy=true;
   const epoch=r.objectEpoch;
   try{
     const det=await cutoff(r.objects.sample(video,now),35000,"Object sample timed out.");
     if(run!==r || r.rows.objects.state==="unavailable" || !r.camera?.active)return;
     if(document.hidden || video.paused || epoch!==r.objectEpoch)return;
-    const latency=performance.now()-now,timing=objectTiming(latency,r.previousObjectLatency);
+    const finished=performance.now();
+    if(r.objectVariant==="lite")r.nextObjectAt=finished+Math.min(250,(finished-now)*.12);
+    const latency=finished-now,timing=objectTiming(latency,r.previousObjectLatency);
     r.previousObjectLatency=latency;
     if(!timing.usable){
       for(const streak of Object.values(r.objectStreaks))streak.update(null,now,0,0);
@@ -329,7 +355,7 @@ async function analyzeObjects(r,now){
     setObjectAlert(r,alert?alert+lag:"");
     const found=[...new Set(det.map(x=>x.label))].slice(0,6);
     status(r,"objects",timing.delayed?"delayed":"active",
-      (found.length?found.join(", "):"No supported objects detected in this sample")+lag,
+      r.rows.objects.metrics.model+" · "+(found.length?found.join(", "):"No supported objects detected in this sample")+lag,
       {sample:true,observed:true,attention:reviews.size?"review":null,
         metrics:{last_latency_ms:Math.round(latency),last_detections:det.map(({label,score})=>({label,confidence:+score.toFixed(3)}))}});
   }catch(e){if(run===r){console.warn("Object inference:",e.message);r.objectWorker?.close();unavailable(r,"objects","Object inference stopped. Try a new session.");}}
@@ -555,7 +581,7 @@ async function startRun(){
   const chosen=selected(),file=chosen.includes("identity")?reference.files[0]:null;
   const rows=Object.fromEntries(chosen.map(id=>[id,{module:id,method:methods[id],state:"starting",
     detail:"Waiting for browser permission…",samples:0,observed:false,metrics:{}}]));
-  const r={ids:chosen,rows,pending:true,reviewCount:0,objectEpoch:0,lastTime:-1,signalTimes:{},gaze:new Gaze(),gazeStreak:new Streak(),
+  const r={ids:chosen,rows,pending:true,reviewCount:0,objectProfile:objectProfile.value,objectEpoch:0,lastTime:-1,signalTimes:{},gaze:new Gaze(),gazeStreak:new Streak(),
     objectStreaks:Object.fromEntries([...objectFlags].map(x=>[x,new Streak()])),
     identityStreak:new Streak(),facePresence:new Streak(),distances:[],challenge:new Challenge(crypto.getRandomValues(new Uint8Array(1))[0]%2?1:-1)};
   run=r;syncPreview(r);r.previewTimer=setInterval(()=>syncPreview(r),300);
@@ -617,7 +643,7 @@ function maybeStartMonitoring(r){
   clearTimeout(r.calibrationTimer);
   r.pending=false;r.calibrating=false;r.startAt=performance.now();r.signalTimes={};
   report={schema_version:2,mode:"real-on-device",started:new Date().toISOString(),ended:null,modules:r.rows,events:[],omitted:0};
-  const waiting={gaze:"Gaze calibrated · waiting for a new frame",objects:"Waiting for a video sample",audio:"Microphone calibrated · waiting for a reading",
+  const waiting={gaze:"Gaze calibrated · waiting for a new frame",objects:(r.rows.objects?.metrics.model??"YOLO26")+" · waiting for a video sample",audio:"Microphone calibrated · waiting for a reading",
     identity:"Reference ready · face the camera",liveness:"Face the camera to start the liveness challenge"};
   for(const id of r.ids)status(r,id,"waiting",waiting[id]);
   reference.value="";updateSetup();
