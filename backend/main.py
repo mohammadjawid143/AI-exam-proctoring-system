@@ -33,6 +33,7 @@ class StartRequest(BaseModel):
     gaze: bool = True
     objects: bool = True
     identity: bool = False
+    framing: bool = False
     liveness: bool = False
     audio: bool = False
 

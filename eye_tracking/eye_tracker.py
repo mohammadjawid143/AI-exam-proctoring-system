@@ -8,7 +8,7 @@ class EyeTracker:
         self.mp_face_mesh = mp.solutions.face_mesh
 
         self.face_mesh = self.mp_face_mesh.FaceMesh(
-            max_num_faces=1,
+            max_num_faces=2,
             refine_landmarks=True,
             min_detection_confidence=0.6,
             min_tracking_confidence=0.6
@@ -359,11 +359,17 @@ class EyeTracker:
             results = self.face_mesh.process(rgb_frame)
 
             if not results.multi_face_landmarks:
+                self.candidate_count = 0
                 self.gaze_direction = "no_face"
 
                 if self.draw:
                     self._draw_text(frame, self.gaze_direction, self.eye_ratio)
 
+                return self.gaze_direction, self.eye_ratio
+
+            if len(results.multi_face_landmarks) != 1:
+                self.gaze_direction = "multiple_faces"
+                self.candidate_count = 0
                 return self.gaze_direction, self.eye_ratio
 
             face_landmarks = results.multi_face_landmarks[0]
@@ -376,6 +382,19 @@ class EyeTracker:
                     self._draw_text(frame, self.gaze_direction, self.eye_ratio)
 
                 return self.gaze_direction, self.eye_ratio
+
+            # Avoid learning an off-axis baseline during the initial setup.
+            if self.calibration_count < self.calibration_frames:
+                points = face_landmarks.landmark
+                left, right = points[33], points[263]
+                cx, cy = (left.x + right.x) / 2, (left.y + right.y) / 2
+                span = right.x - left.x
+                if not (.30 <= cx <= .70 and .18 <= cy <= .73):
+                    return "Center your face", self.eye_ratio
+                if span < .075:
+                    return "Move closer", self.eye_ratio
+                if abs(points[self.NOSE_TIP].x - cx) > .24 * span:
+                    return "Face forward", self.eye_ratio
 
             # نقاط چشم برای EAR
             left_eye_ear_points = self._get_points(
@@ -582,5 +601,4 @@ class EyeTracker:
                     "EYE_TRACKING_ERROR",
                     f"Error in eye tracking: {str(e)}"
                 )
-
-            return self.gaze_direction, self.eye_ratio
+            raise

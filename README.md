@@ -60,9 +60,9 @@ consenting participant. Use **Stop session** and **Download JSON** for the combi
 | Browser module | What it measures |
 | --- | --- |
 | Eye gaze | MediaPipe iris/head tracking after 50 calibration frames. |
-| Object detection | MediaPipe EfficientDet-Lite0 (COCO); selected categories are flagged for review after sustained detections. |
+| Object detection | YOLO26s COCO via ONNX Runtime Web. Repeated detections of phones, books, laptops, remote controls and TVs are flagged for review. |
 | Audio | Sustained sound above a calibrated microphone level, not speech detection or transcription. |
-| Face verification | One-to-one local face embedding comparison with the provided photo; matches, mismatches and uncertain samples must not be treated as authentication. |
+| Face verification | SSD MobileNet V1, 68 landmarks, framing guidance and one-to-one comparison with the provided photo. Matches, mismatches and uncertain samples must not be treated as authentication. |
 | Liveness | Interactive blink and head-turn challenge using real landmarks, not the desktop passive anti-spoof model. |
 
 The browser downloads pinned model assets but does not upload or record camera frames,
@@ -101,33 +101,47 @@ Open `demo-dist/index.html` in a browser, or serve that directory with a static 
 Click **Start demo**, wait for the example flags, then select **End active session**.
 Filter the timeline and use **CSV** or **JSON** to download a sample report.
 
-## Hosted browser workspace
-
-On the hosted workspace, the camera runs in the browser. Object detection uses
-EfficientDet-Lite0, not the desktop YOLO path. It counts separate visible people
-and can flag a second person, a phone, a book, or a laptop for human review. A
-brief, strong prediction can show a red indicator; repeated detections are
-logged in the session report. Objects outside the frame or unsupported object
-types may not be detected.
-
-Face verification compares one consenting participant to a locally selected
-photo. It pauses when the frame has no face, more than one face, or poor
-framing, and requires three recent, consistent comparisons before reporting a
-likely match or mismatch. Neither module establishes that cheating occurred.
-
 ## Monitor a real local camera
 
 1. Install `requirements-camera.txt` with the same virtual environment Python (in addition to the web dependencies). This gives you camera preview without the optional AI stack.
 2. Restart the dashboard, choose **Local camera**, and uncheck any detector you haven't installed. Camera index `0` is usually the default. Close video-call apps first and grant camera access to Python/your terminal if the OS asks.
 3. Enter the exam and candidate IDs. Inform the participant about each enabled detector and whether flagged screenshots will be retained, obtain their agreement, and then start the session. Enable microphone, identity, liveness or screenshot retention only when needed. Evidence is off by default.
 
-For the optional detectors, install `requirements.txt` in a **Python 3.11** virtual environment. The pinned ML packages may not provide wheels on every OS/architecture.
+### Local face and object detection
+
+In a Python 3.10 or 3.11 environment run these commands from the project directory.
+
+```powershell
+python -m pip install -r requirements-vision.txt
+python scripts/setup_models.py
+python run_dashboard.py
+```
+
+This installs the local web, OpenCV and ONNX stack. The setup script verifies the SHA-256 hashes of [OpenCV YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), [OpenCV SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) and a [pinned ONNX export](https://huggingface.co/besit/yolo-onnx/tree/a1aeb3042b111ffc6b3335aba96f55b83c66cb8e) of [Ultralytics YOLO26](https://docs.ultralytics.com/models/yolo26/). Once installed these models work offline. The browser-only live page downloads its own weights and runtime. Review the respective model licenses before distribution.
+
+Choose **Local camera**, then select **Face position** to see the guide without enrolling anyone. For a reference comparison run `python -m face_detection.register_student` first, press S on a clear centered view, then use the same ID and select **Position + identity**. The latter includes positioning. Leave gaze, audio and liveness off with this minimal install. A face match provides no liveness assurance.
+
+The face detector runs on a smaller image, then restores five landmarks for alignment on the original. Only a single, clear, front-facing sample is compared with the cached reference. The median of three samples and the current score must agree. Cosine similarity of at least 0.40 suggests a match, at most 0.30 suggests a mismatch. These are starting points around the [OpenCV example](https://legacy-docs.opencv.org/4.7.0/d0/dd4/tutorial_dnn_face.html), not calibrated exam thresholds. Missing or multiple faces require 1.5 seconds for a timeline event, possible mismatches require two seconds.
+
+YOLO26s uses a 640-pixel input and a second crop only for weak small phone proposals. A class must appear in the current sample and at least one of the previous two recent samples to produce an event. The desktop preview shows candidates in yellow and confirmed observations in red. Use the following optional PowerShell settings before starting the launcher.
+
+```powershell
+# Restrict the default list of cell phone, book, laptop, remote, tv
+$env:PROCTOR_PROHIBITED = "cell phone,book,remote"
+# Faster option on slower CPUs
+python scripts/setup_models.py --size n
+$env:PROCTOR_YOLO_MODEL = "models/yolo26n.onnx"
+```
+
+The built-in ONNX mapping covers the above [COCO classes](https://docs.ultralytics.com/datasets/detect/coco/) and counts people. For other items supply a trusted custom Ultralytics .pt checkpoint through `PROCTOR_YOLO_MODEL` and set `PROCTOR_PROHIBITED` to exact class names. The .pt path requires `ultralytics==8.4.64` and accepts `PROCTOR_DEVICE` (default cpu). To generate an independent ONNX export instead, install `ultralytics==8.4.64`, `torch==2.8.0`, `torchvision==0.23.0` and `onnx==1.19.1` in a separate environment. Run `python scripts/setup_models.py --export` and point the runtime to the printed path.
+
+For all optional detectors use the additional packages in `requirements.txt` with **Python 3.11**. The pinned ML packages may not provide wheels on every OS/architecture.
 
 | Signal | Additional setup |
 | --- | --- |
 | Gaze | MediaPipe; calibrates from the live feed. |
-| Objects | Ultralytics; supply trusted `yolo11s.pt` or `yolo11n.pt` at the project root or under `models/`. If neither is present, the detector may download YOLO11n from its upstream source. |
-| Identity | DeepFace and an enrolled reference photo. From the project folder, run `python -m face_detection.register_student` with that environment to enroll a consenting participant; use the same candidate ID for monitoring. Some DeepFace weights are downloaded on first use. |
+| Objects | Run the model setup above. Default YOLO26s, then YOLO26n, then local YOLO26/11 .pt weights. |
+| Identity | Run model setup and enroll one reference. Face position alone needs only YuNet. |
 | Liveness | Place a compatible, trusted `model.h5` under `face_detection/models/`. The custom liveness weights are **not included**; leave this option off if you don't have them. |
 | Audio | A working default microphone and PortAudio (on Linux, install your distribution's PortAudio runtime). The detector reports voice/noise metrics; the dashboard does not save or stream microphone audio. |
 
@@ -154,7 +168,9 @@ python -m pip install -r requirements-test.txt -r requirements-camera.txt
 python -m unittest discover -s tests -v
 ```
 
-The tests cover session lifecycle, persistence, reporting, local access boundaries, and synthetic-frame capture. They do not measure classifier performance or validate a particular physical webcam/microphone.
+Use `node --test demo/engine.test.cjs hosting/vercel/live/*.test.mjs` for the browser logic. For an offline sanity check with a local [COCO128 ZIP](https://github.com/ultralytics/assets/releases/download/v0.0.0/coco128.zip), run `python scripts/benchmark_objects.py coco128.zip models/yolo26s.onnx`. It reports box matches at IoU ≥ 0.5, extra detections, misses and inference latency after warmup. COCO128 contains training images. Do not use it to estimate generalization to exams.
+
+The tests cover session lifecycle, persistence, reporting, local access boundaries, synthetic-frame capture, face quality checks, temporal confirmation, and coordinate mapping. They do not measure classifier performance or validate a particular physical webcam/microphone.
 
 ## Project notes
 

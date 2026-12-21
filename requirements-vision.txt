@@ -1,0 +1,3 @@
+-r requirements-camera.txt
+-r requirements-web.txt
+onnxruntime==1.23.2

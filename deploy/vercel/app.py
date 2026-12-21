@@ -4,17 +4,13 @@ The browser cookie is disposable, untrusted simulation state, not authentication
 or an evidence record. The API does not receive media. The separate live page processes media in the browser.
 """
 import csv
-import gzip
-import hashlib
 import io
 import json
 import re
 import time
 from datetime import datetime, timezone
-from functools import lru_cache
 from pathlib import Path
 from typing import Literal
-from urllib.request import Request as ModelRequest, urlopen
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -28,37 +24,6 @@ TTL = 3600
 SID = re.compile(r"[a-f0-9]{32}")
 app = FastAPI(title="Exam Monitor · Hosted FastAPI", version="1.0")
 app.mount("/static", StaticFiles(directory=ROOT), name="static")
-OBJECT_MODEL_LENGTH = 4_602_795
-OBJECT_MODEL_SHA = "0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb"
-OBJECT_MODEL_SOURCES = (
-    "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite",
-    "https://huggingface.co/litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0/resolve/2c3b3e2fc45b9fddf8ef8ad03a63ca874458add6/efficientdet_lite0_int8.tflite",
-)
-
-
-@lru_cache(maxsize=1)
-def verified_object_model():
-    # Fixed, public weights only; this endpoint never receives camera data.
-    for url in OBJECT_MODEL_SOURCES:
-        try:
-            with urlopen(ModelRequest(url, headers={"User-Agent": "ExamMonitor/1.0"}), timeout=8) as response:
-                data = response.read(OBJECT_MODEL_LENGTH + 1)
-            if len(data) == OBJECT_MODEL_LENGTH and hashlib.sha256(data).hexdigest() == OBJECT_MODEL_SHA:
-                return gzip.compress(data, compresslevel=5, mtime=0)
-        except (OSError, ValueError):
-            continue
-    raise HTTPException(503, "Object model download unavailable")
-
-
-@app.get("/models/objects-lite0-0720bf24.tflite", include_in_schema=False)
-def object_weights():
-    return Response(verified_object_model(), media_type="application/octet-stream", headers={
-        "Content-Encoding": "gzip",
-        "Cache-Control": "public, max-age=86400, immutable",
-        "Vercel-CDN-Cache-Control": "public, s-maxage=604800",
-    })
-
-
 SAMPLES = [
     (3, "objects", "OBJECT_WARNING", "Simulated phone-like object in the workspace."),
     (6, "audio", "AUDIO_WARNING", "Simulated background sound above the demo threshold."),
@@ -151,8 +116,7 @@ async def policy(request, call_next):
                 origin is not None and origin not in {f"https://{request.url.netloc}", f"http://{request.url.netloc}"}):
             return JSONResponse({"detail": "Use the hosted dashboard to control the sample."}, status_code=403)
     response = await call_next(request)
-    if request.url.path != "/models/objects-lite0-0720bf24.tflite" or response.status_code != 200:
-        response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     live = request.url.path in ("/", "/live")
     response.headers["Permissions-Policy"] = "camera=(self), microphone=(self)" if live else "camera=(), microphone=()"
@@ -167,12 +131,12 @@ async def policy(request, call_next):
             "media-src 'self' blob:; worker-src 'self'; object-src 'none'; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
     elif request.url.path == "/static/object-worker.js":
-        vision = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/"
+        runtime = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.2/dist/"
         response.headers["Content-Security-Policy"] = (
-            f"default-src 'none'; script-src {vision} 'unsafe-eval'; "
-            f"connect-src 'self' {vision} https://storage.googleapis.com/mediapipe-models/object_detector/ "
-            "https://huggingface.co/litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0/ "
-            "https://us.aws.cdn.hf.co https://eu.aws.cdn.hf.co https://cas-bridge.xethub.hf.co; object-src 'none'")
+            f"default-src 'none'; script-src 'self' {runtime} 'wasm-unsafe-eval'; "
+            f"connect-src 'self' {runtime} https://huggingface.co/besit/yolo-onnx/ "
+            "https://us.aws.cdn.hf.co https://eu.aws.cdn.hf.co https://cas-bridge.xethub.hf.co "
+            "https://cas-bridge-direct.xethub.hf.co https://cdn-lfs.hf.co; object-src 'none'")
     elif request.url.path == "/static/identity-worker.js":
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; script-src blob: 'wasm-unsafe-eval'; connect-src "

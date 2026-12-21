@@ -3,6 +3,8 @@ import cv2
 import time
 from datetime import datetime
 
+from core.observations import ObservationWindow
+from face_detection.verification import draw_faces
 from core.async_workers import LatestFrameWorker, AsyncReportWorker
 
 
@@ -18,8 +20,6 @@ _YELLOW = (0, 255, 255)
 # Worker input resolutions.
 # Higher object resolution improves phone/book detection.
 _EYE_RES = 640
-_OBJECT_RES = 640
-_IDENTITY_RES = 640
 _LIVENESS_RES = 480
 _DISPLAY_W = 960
 
@@ -80,7 +80,7 @@ def _short(text, max_len=70):
 def _color_status(
     text: str,
     good_kw=("Verified", "Live", "OK"),
-    bad_kw=("error", "Unknown", "Spoof", "WARNING", "No face", "Multiple"),
+    bad_kw=("error", "Unknown", "Spoof", "WARNING", "No face", "Multiple", "mismatch", "failed"),
 ):
     """
     Return dashboard color based on status keywords.
@@ -113,7 +113,9 @@ class ProctoringSystem:
 
     # Worker scheduling.
     EYE_EVERY = 2
-    OBJECT_EVERY = 5
+    OBJECT_INTERVAL = 0.20
+    FACE_INTERVAL = 0.25
+    RESULT_TTL = 1.5
     LIVENESS_EVERY = 3
     AUDIO_EVERY = 5
 
@@ -128,12 +130,14 @@ class ProctoringSystem:
         enable_liveness=None,
         report_dir=None,
         capture_evidence=True,
+        enable_framing=False,
     ):
         self.student_id = student_id
         self.exam_id = exam_id
         self.capture_evidence = capture_evidence
 
         self.enable_face = enable_face
+        self.track_faces = enable_face or enable_framing
         self.enable_eye = self.requested_gaze = enable_eye
         self.enable_object = self.requested_objects = enable_object
         self.enable_audio = enable_audio
@@ -171,15 +175,20 @@ class ProctoringSystem:
         self.frame_count = 0
         self.last_logged_times = {}
 
-        # Identity verification interval.
-        self.face_check_interval_seconds = 8
-        self.last_identity_check_time = 0.0
+        self.last_identity_check_time = self.last_object_check_time = -float("inf")
+        self.object_window = ObservationWindow()
+        self.face_window = ObservationWindow()
+        self.face_boxes = []
+        self.face_matched = self.face_attention = False
+        self.confirmed_objects = set()
+        self.object_error = self.face_error = None
 
         # Eye cached values.
         self.last_gaze_direction = "Eye disabled"
         self.last_eye_ratio = 0.0
         self.last_eye_warning = False
         self.eye_warning_start = None
+        self.eye_error = None
         self.last_eye_sample = None
         self.eye_warning_seconds = 5
 
@@ -187,13 +196,13 @@ class ProctoringSystem:
         self.last_detected_objects = []
         self.last_object_warning = False
         self.last_person_count = 0
-        self.last_applied_object_time = 0.0
+        self.last_applied_object_time = None
 
         # Face identity cached values.
         self.last_face_status = "Face disabled"
         self.last_identity_distance = None
         self.last_identity_threshold = None
-        self.last_applied_face_time = 0.0
+        self.last_applied_face_time = -float("inf")
 
         # Liveness cached values.
         self.last_liveness_status = "Liveness disabled"
@@ -238,6 +247,9 @@ class ProctoringSystem:
         self.face_worker = None
         self.liveness_worker = None
 
+        # Limit OpenCV's CPU pool in the capture process. YOLO has a separate pool.
+        if self.track_faces or self.enable_object:
+            cv2.setNumThreads(min(2, os.cpu_count() or 1))
         # Initialize all systems.
         self._init_eye_tracking()
         self._init_object_detection()
@@ -315,25 +327,13 @@ class ProctoringSystem:
         try:
             from object_detection.cheating_object_detector import CheatingObjectDetector
 
-            # Reuse explicitly supplied local weights before requesting a model download.
-            candidates = ("yolo11s.pt", "yolo11n.pt", "models/yolo11s.pt", "models/yolo11n.pt")
-            model_path = next((path for path in candidates if os.path.isfile(path)), "yolo11n.pt")
-            self.object_detector = CheatingObjectDetector(
-                model_path=model_path,
-                confidence_threshold=0.40,
-                img_size=_OBJECT_RES,
-                skip_frames=1,
-                show_only_relevant=True,
-            )
-
-            self.log_alert(
-                "OBJECT_SYSTEM_READY",
-                "Object detection initialized."
-            )
+            self.object_detector = CheatingObjectDetector()
+            self.log_alert("OBJECT_SYSTEM_READY", f"YOLO ready: {self.object_detector.model_name}")
 
         except Exception as error:
             self.enable_object = False
             self.object_detector = None
+            self.object_error = str(error)
 
             self.log_alert(
                 "OBJECT_SYSTEM_ERROR",
@@ -342,29 +342,23 @@ class ProctoringSystem:
 
     def _init_face_system(self):
         """
-        Initialize student identity verification only.
+        Initialize face guidance with optional student verification.
         Liveness is initialized separately.
         """
-        if not self.enable_face:
-            self.last_face_status = "Face disabled"
-            self.last_final_face_status = "Face disabled"
+        if not self.track_faces:
             return
 
         try:
-            from face_detection.deepface_auth import DeepFaceAuthenticator
+            from face_detection.verification import FaceVerifier
 
-            self.face_authenticator = DeepFaceAuthenticator(
-                self.student_id,
-                face_threshold=0.55
-            )
-
+            self.face_authenticator = FaceVerifier(self.student_id if self.enable_face else None)
             self.face_available = True
             self.last_face_status = "Face system ready"
             self.last_final_face_status = "Waiting"
 
             self.log_alert(
                 "FACE_SYSTEM_READY",
-                "Face identity verification initialized."
+                "YuNet + SFace ready." if self.enable_face else "YuNet positioning only."
             )
 
         except Exception as error:
@@ -380,7 +374,7 @@ class ProctoringSystem:
 
     def _init_liveness_system(self):
         """
-        Initialize CNN liveness detection separately from DeepFace identity verification.
+        Initialize CNN liveness detection separately from identity verification.
         """
         if not self.enable_liveness:
             self.last_liveness_status = "Liveness disabled"
@@ -468,24 +462,28 @@ class ProctoringSystem:
         if self.enable_eye and self.eye_tracker is not None:
             self.eye_worker = LatestFrameWorker(
                 name="eye_worker",
+                capture_evidence=self.capture_evidence,
                 process_func=self._process_eye_frame
             )
 
         if self.enable_object and self.object_detector is not None:
             self.object_worker = LatestFrameWorker(
                 name="object_worker",
+                capture_evidence=self.capture_evidence,
                 process_func=self._process_object_frame
             )
 
         if self.face_available and self.face_authenticator is not None:
             self.face_worker = LatestFrameWorker(
                 name="face_worker",
+                capture_evidence=self.capture_evidence,
                 process_func=self._process_face_frame
             )
 
         if self.liveness_available and self.liveness_detector is not None:
             self.liveness_worker = LatestFrameWorker(
                 name="liveness_worker",
+                capture_evidence=self.capture_evidence,
                 process_func=self._process_liveness_frame
             )
 
@@ -509,7 +507,7 @@ class ProctoringSystem:
         """
         Process YOLO object detection in a worker thread.
         """
-        cheating_detected, detected_objects = self.object_detector.detect_objects(frame)
+        _, detected_objects = self.object_detector.detect_objects(frame)
 
         person_count = sum(
             1 for obj in detected_objects
@@ -517,10 +515,9 @@ class ProctoringSystem:
         )
 
         return {
-            "cheating_detected": cheating_detected,
             "detected_objects": detected_objects,
             "person_count": person_count,
-            "time": time.time()
+            "shape": frame.shape[:2]
         }
 
     def _process_face_frame(self, small_frame):
@@ -530,9 +527,7 @@ class ProctoringSystem:
         result = self.face_authenticator.verify_frame(small_frame)
 
         return {
-            "mode": "face_identity",
-            "result": result,
-            "time": time.time()
+            "result": result
         }
 
     def _process_liveness_frame(self, small_frame):
@@ -559,15 +554,21 @@ class ProctoringSystem:
             return
 
         data = self.eye_worker.get_latest_result()
-
-        if not data:
+        if not data or time.monotonic() - data["captured_at"] > self.RESULT_TTL:
+            self.eye_warning_start = None
+            self.last_eye_warning = False
+            self.eye_error = ("Gaze inference failed" if self.eye_worker.get_latest_error()
+                              else "Waiting for a fresh sample" if data else None)
+            self.last_gaze_direction = self.eye_error or "Waiting"
             return
 
+        self.eye_error = None
         sample = data["captured_at"]
         if self.last_eye_sample is not None and sample <= self.last_eye_sample:
             return
         if self.last_eye_sample is not None and sample - self.last_eye_sample > 2:
             self.eye_warning_start = None
+        self.eye_error = None
         self.last_eye_sample = sample
         gaze = data.get("gaze", "center")
         ratio = data.get("ratio", 0.0)
@@ -581,8 +582,13 @@ class ProctoringSystem:
             "eyes_closed"
         }
 
+        if self.face_worker is None:
+            suspicious.add("multiple_faces")
+        else:
+            # Face presence is already reported separately by YuNet.
+            suspicious.discard("no_face")
         if gaze in suspicious:
-            if self.eye_warning_start is None:
+            if self.eye_warning_start is None or gaze != self.last_gaze_direction:
                 self.eye_warning_start = sample
 
             elapsed = sample - self.eye_warning_start
@@ -617,85 +623,63 @@ class ProctoringSystem:
         """
         if self.object_worker is None:
             return
-
         data = self.object_worker.get_latest_result()
-
-        if not data:
+        if not data or time.monotonic() - data["captured_at"] > self.RESULT_TTL:
+            self.last_detected_objects = []
+            self.last_person_count = 0
+            self.last_object_warning = False
+            self.confirmed_objects.clear()
+            self.object_window.clear()
+            self.object_error = ("Object inference failed" if self.object_worker.get_latest_error()
+                                 else "Waiting for a fresh sample" if data else None)
             return
-
-        result_time = data.get("time", 0.0)
-
-        if result_time <= self.last_applied_object_time:
+        sample = data["captured_at"]
+        if self.last_applied_object_time is not None and sample <= self.last_applied_object_time:
             return
-
-        self.last_applied_object_time = result_time
-
+        self.object_error = None
+        self.last_applied_object_time = sample
+        self.object_shape = data["shape"]
         self.last_detected_objects = data["detected_objects"]
-        self.last_object_warning = data["cheating_detected"]
         self.last_person_count = data["person_count"]
-
-        if data["cheating_detected"]:
-            if self.should_log("OBJECT_WARNING", cooldown_seconds=8):
-                object_names = [
-                    obj["name"]
-                    for obj in data["detected_objects"]
-                    if obj.get("is_cheating_object")
-                ]
-
-                object_text = ", ".join(object_names)
-
-                if not object_text:
-                    object_text = "Suspicious object"
-
-                screenshot_path = self.save_screenshot(
-                    data.get("evidence_frame"),
-                    "object_warning"
-                )
-
-                self.log_alert(
-                    "OBJECT_WARNING",
-                    f"Detected: {object_text} | Screenshot: {screenshot_path}"
-                )
+        labels = self.object_window.confirmed_labels(self.last_detected_objects, sample)
+        self.confirmed_objects = labels
+        self.last_object_warning = bool(labels)
+        for label in sorted(labels):
+            if self.should_log("OBJECT_WARNING_" + label, cooldown_seconds=8):
+                score = max(o["confidence"] for o in self.last_detected_objects if o["name"] == label)
+                path = self.save_screenshot(data.get("evidence_frame"), "object_warning")
+                self.log_alert("OBJECT_WARNING", f"Review: {label} ({score:.0%}) | Screenshot: {path}")
 
     def _apply_face_result(self, frame):
-        """
-        Apply latest identity verification result.
-        """
         if self.face_worker is None:
             return
-
         data = self.face_worker.get_latest_result()
-
-        if not data:
+        if not data or time.monotonic() - data["captured_at"] > self.RESULT_TTL:
+            self.face_boxes = []
+            self.face_matched = self.face_attention = False
+            self.last_identity_distance = None
+            self.face_window.clear()
+            self.face_error = ("Face inference failed" if self.face_worker.get_latest_error()
+                               else "Waiting for a fresh sample" if data else None)
+            self.last_face_status = self.face_error or "Looking for a face"
+            self._update_final_face_status()
             return
-
-        result_time = data.get("time", 0.0)
-
-        if result_time <= self.last_applied_face_time:
+        sample = data["captured_at"]
+        if sample <= self.last_applied_face_time:
             return
-
-        self.last_applied_face_time = result_time
-
+        self.face_error = None
+        self.last_applied_face_time = sample
         result = data["result"]
-
-        self.last_face_status = result.get("status", "Face error")
-        self.last_identity_distance = result.get("distance")
-        self.last_identity_threshold = result.get("threshold")
-
-        if not result.get("verified", False):
-            if self.should_log("FACE_WARNING", cooldown_seconds=10):
-                screenshot_path = self.save_screenshot(
-                    data.get("evidence_frame"),
-                    "face_warning"
-                )
-
-                self.log_alert(
-                    "FACE_WARNING",
-                    f"{self.last_face_status} | "
-                    f"Dist: {self._fmt(self.last_identity_distance)} | "
-                    f"Screenshot: {screenshot_path}"
-                )
-
+        self.last_face_status = result["status"]
+        self.face_boxes = result["boxes"]
+        self.face_matched = result["verified"]
+        self.last_identity_distance = result["distance"]
+        self.last_identity_threshold = result["threshold"]
+        key = result["review"]
+        self.face_attention = self.face_window.sustained_face_issue(key, sample)
+        if self.face_attention and self.should_log("FACE_WARNING_" + key, cooldown_seconds=10):
+            path = self.save_screenshot(data.get("evidence_frame"), "face_warning")
+            self.log_alert("FACE_WARNING", f"{self.last_face_status} | Screenshot: {path}")
         self._update_final_face_status()
 
     def _apply_liveness_result(self, frame):
@@ -790,7 +774,13 @@ class ProctoringSystem:
         face_ok = face_status == "Student Verified"
         liveness_ok = live_status in {"Live", "Live face detected"}
 
-        if not self.enable_face and not self.enable_liveness:
+        if self.track_faces and not self.enable_liveness:
+            self.last_final_face_status = face_status
+
+        elif self.enable_liveness and not self.enable_face:
+            self.last_final_face_status = live_status
+
+        elif not self.enable_face and not self.enable_liveness:
             self.last_final_face_status = "Face security disabled"
 
         elif "No face" in live_status:
@@ -805,20 +795,14 @@ class ProctoringSystem:
         elif "Spoof" in live_status:
             self.last_final_face_status = "Spoof"
 
-        elif "Unknown" in face_status:
-            self.last_final_face_status = "Unknown Person"
+        elif not face_ok:
+            self.last_final_face_status = face_status
 
-        elif "Error" in face_status or "error" in face_status:
-            self.last_final_face_status = "Face verification error"
-
-        elif face_ok and liveness_ok:
+        elif liveness_ok:
             self.last_final_face_status = "Live"
 
-        elif face_status == "Face not checked":
-            self.last_final_face_status = "Waiting for face verification"
-
         else:
-            self.last_final_face_status = "Waiting"
+            self.last_final_face_status = live_status
 
     # --------------------------------------------------
     # Drawing
@@ -837,52 +821,26 @@ class ProctoringSystem:
             if box is None:
                 continue
 
-            x1, y1, x2, y2 = box
-
+            h, w = frame.shape[:2]
+            oh, ow = self.object_shape
+            x1, y1, x2, y2 = (round(v * ratio) for v, ratio in zip(box, (w/ow, h/oh, w/ow, h/oh)))
             name = obj["name"]
-            confidence = obj["confidence"]
-            is_cheating = obj.get("is_cheating_object", False)
+            if name == "person" and self.track_faces:
+                continue
+            color = _RED if name in self.confirmed_objects else _CYAN if obj["is_cheating_object"] else _GREEN
+            label = f"{name} {obj['confidence']:.0%}"
+            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+            (tw, th), baseline = cv2.getTextSize(label, _FONT, .55, 1)
+            left = max(0, min(x1, w - tw - 6))
+            top = max(0, y1 - th - baseline - 6)
+            cv2.rectangle(frame, (left, top), (left + tw + 6, top + th + baseline + 6), color, cv2.FILLED)
+            cv2.putText(frame, label, (left+3, top+th+3), _FONT, .55, (0,0,0), 1, _LINE)
 
-            color = _RED if is_cheating else _GREEN
-            prefix = "CHEAT: " if is_cheating else ""
-            label = f"{prefix}{name} {confidence:.2f}"
-
-            cv2.rectangle(
-                frame,
-                (x1, y1),
-                (x2, y2),
-                color,
-                2
-            )
-
-            text_size, baseline = cv2.getTextSize(
-                label,
-                _FONT,
-                0.55,
-                1
-            )
-
-            text_w, text_h = text_size
-            top = max(y1 - text_h - baseline - 4, 0)
-
-            cv2.rectangle(
-                frame,
-                (x1, top),
-                (x1 + text_w + 4, y1),
-                color,
-                cv2.FILLED
-            )
-
-            cv2.putText(
-                frame,
-                label,
-                (x1 + 2, y1 - baseline - 2),
-                _FONT,
-                0.55,
-                _WHITE,
-                1,
-                _LINE
-            )
+    def draw_detections(self, frame):
+        self.draw_object_boxes(frame)
+        if self.face_worker is not None:
+            positioned = self.face_matched or self.last_face_status == "One face in position"
+            draw_faces(frame, self.face_boxes, guide=not positioned, verified=positioned)
 
     def draw_dashboard(self, frame):
         """
@@ -923,9 +881,13 @@ class ProctoringSystem:
         y += 30
 
         # Object status.
-        if not self.enable_object:
+        if self.object_error:
+            _put(frame, _short(self.object_error), y, _CYAN)
+        elif not self.enable_object:
             _put(frame, "Objects: disabled", y, _CYAN)
 
+        elif self.last_applied_object_time is None:
+            _put(frame, "Objects: waiting", y, _CYAN)
         elif self.last_object_warning:
             _put(
                 frame,
@@ -945,7 +907,7 @@ class ProctoringSystem:
         y += 30
 
         # Face identity status.
-        if not self.enable_face:
+        if not self.track_faces:
             _put(frame, "Face: disabled", y, _CYAN)
 
         else:
@@ -1037,7 +999,7 @@ class ProctoringSystem:
         Format dashboard numbers.
         """
         if value is None:
-            return "—"
+            return "-"
 
         if isinstance(value, float):
             return f"{value:.3f}"
@@ -1065,8 +1027,8 @@ class ProctoringSystem:
         """
         Prevent repeated logs for the same alert type.
         """
-        now = time.time()
-        last = self.last_logged_times.get(alert_type, 0.0)
+        now = time.monotonic()
+        last = self.last_logged_times.get(alert_type, -float("inf"))
 
         if now - last >= cooldown_seconds:
             self.last_logged_times[alert_type] = now
@@ -1149,7 +1111,7 @@ class ProctoringSystem:
     # Main loop
     # --------------------------------------------------
 
-    def run(self, *, preview=None, should_stop=lambda: False, camera_index=0):
+    def run(self, *, preview=None, should_stop=lambda: False, camera_index=0, preview_interval=0):
         """
         Start the real-time proctoring loop.
         """
@@ -1164,13 +1126,14 @@ class ProctoringSystem:
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
         try:
-            self._run_camera(cap, preview, should_stop)
+            self._run_camera(cap, preview, should_stop, preview_interval)
         finally:
             cap.release()
             if preview is None:
                 cv2.destroyAllWindows()
 
-    def _run_camera(self, cap, preview, should_stop):
+    def _run_camera(self, cap, preview, should_stop, preview_interval=0):
+        last_preview = -float("inf")
         # Start workers.
         self.report_worker.start()
 
@@ -1234,25 +1197,15 @@ class ProctoringSystem:
                         _resize_max(frame, _EYE_RES)
                     )
 
-                # Object detection receives original frame.
-                # The detector internally resizes to YOLO input size.
-                if (
-                    self.object_worker is not None
-                    and frame_count % self.OBJECT_EVERY == 0
-                ):
+                # Bound inference rates independent of camera FPS. Workers keep only the newest frame.
+                tick = time.monotonic()
+                if self.object_worker is not None and tick - self.last_object_check_time >= self.OBJECT_INTERVAL:
+                    self.last_object_check_time = tick
                     self.object_worker.submit(frame)
+                if self.face_worker is not None and tick - self.last_identity_check_time >= self.FACE_INTERVAL:
+                    self.last_identity_check_time = tick
+                    self.face_worker.submit(frame)
 
-                # Identity verification is expensive, so run it every few seconds.
-                if (
-                    self.face_worker is not None
-                    and time.time() - self.last_identity_check_time >= self.face_check_interval_seconds
-                ):
-                    self.last_identity_check_time = time.time()
-                    self.face_worker.submit(
-                        _resize_max(frame, _IDENTITY_RES)
-                    )
-
-                # Liveness runs more frequently than DeepFace identity verification.
                 if (
                     self.liveness_worker is not None
                     and frame_count % self.LIVENESS_EVERY == 0
@@ -1286,19 +1239,15 @@ class ProctoringSystem:
 
                 self._update_fps()
                 if preview is not None:
-                    preview(_resize_max(frame, _DISPLAY_W), self.monitor_status())
+                    if tick - last_preview >= preview_interval:
+                        display_frame = _resize_max(frame, _DISPLAY_W)
+                        self.draw_detections(display_frame)
+                        preview(display_frame, self.monitor_status())
+                        last_preview = tick
                     continue
-                self.draw_object_boxes(frame)
+                self.draw_detections(frame)
                 self.draw_dashboard(frame)
-
-                # -----------------------------------
-                # 4. Display frame
-                # -----------------------------------
-
-                if _DISPLAY_W:
-                    display_frame = _resize_max(frame, _DISPLAY_W)
-                else:
-                    display_frame = frame
+                display_frame = _resize_max(frame, _DISPLAY_W)
 
                 cv2.imshow(
                     "AI Exam Proctoring System",
@@ -1336,6 +1285,8 @@ class ProctoringSystem:
                 if worker is not None:
                     worker.stop()
 
+            if self.eye_tracker is not None and not self.eye_worker.thread.is_alive():
+                self.eye_tracker.face_mesh.close()
             if self.report_worker is not None:
                 self.report_worker.stop()
 
@@ -1354,14 +1305,15 @@ class ProctoringSystem:
             "fps": round(self._fps, 1),
             "frame": self.frame_count,
             "signals": {
-                "gaze": signal(self.requested_gaze, self.eye_worker is not None,
+                "gaze": signal(self.requested_gaze, self.eye_worker is not None and not self.eye_error,
                                self.last_gaze_direction, self.last_eye_warning),
-                "objects": signal(self.requested_objects, self.object_worker is not None,
-                                  "Objects flagged" if self.last_object_warning else "Monitoring",
-                                  self.last_object_warning, f"{self.last_person_count} people detected"),
-                "identity": signal(self.enable_face, self.face_available, self.last_face_status,
-                                   any(word in self.last_face_status.lower()
-                                       for word in ("unknown", "no face", "multiple", "error", "not verified"))),
+                "objects": signal(self.requested_objects, self.object_worker is not None and not self.object_error,
+                                  self.object_error or (", ".join(sorted(self.confirmed_objects))
+                                  if self.last_object_warning else "Monitoring" if self.last_applied_object_time else "Waiting"),
+                                  self.last_object_warning, f"{self.last_person_count} people detected" if self.enable_object else ""),
+                "identity": signal(self.track_faces, self.face_available and not self.face_error,
+                                   self.last_face_status, self.face_attention,
+                                   ("YuNet + SFace" if self.enable_face else "Position only") if self.track_faces else ""),
                 "liveness": signal(self.enable_liveness, self.liveness_available,
                                    self.last_liveness_status, self.last_liveness_warning),
                 "audio": signal(self.enable_audio, self.audio_detector is not None, self.last_audio_status,

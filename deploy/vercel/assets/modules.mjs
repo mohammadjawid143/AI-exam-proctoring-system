@@ -1,5 +1,5 @@
 export const names={gaze:"Eye gaze",objects:"Object detection",audio:"Audio monitoring",identity:"Face verification",liveness:"Liveness challenge"};
-export const methods={gaze:"MediaPipe Face Mesh, calibrated iris/head tracking",objects:"EfficientDet-Lite0: people, phones, books and laptops",audio:"Calibrated microphone sound level (not speech recognition)",identity:"face-api.js, one-to-one comparison with a locally selected reference",liveness:"Active blink and head-turn challenge (not a passive anti-spoof model)"};
+export const methods={gaze:"MediaPipe Face Mesh, calibrated iris/head tracking",objects:"YOLO26s (COCO) · phone, book, laptop, remote, TV",audio:"Calibrated microphone sound level (not speech recognition)",identity:"SSD MobileNet V1 + 68 landmarks, local one-to-one face comparison",liveness:"Active blink and head-turn challenge (not a passive anti-spoof model)"};
 export const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
 export function reportOutcome(rows,events,totalReview=null){
   const measured=rows.filter(x=>x.observed && ["active","passed"].includes(x.state)).length;
@@ -106,65 +106,8 @@ export function moduleIndicator(state,attention){
   if(state==="unavailable")return {tone:"danger",label:"Error"};
   if(attention==="timeout")return {tone:"danger",label:"Timed out"};
   if(attention==="no-face")return {tone:"danger",label:"No face"};
-  if(attention==="multiple-people")return {tone:"danger",label:"Multiple people"};
   if(attention==="multiple-faces")return {tone:"danger",label:"Multiple faces"};
   if(attention==="noise")return {tone:"danger",label:"Noise"};
   if(attention==="review")return {tone:"danger",label:"Review"};
   return {tone:"normal",label:null};
-}
-
-export const reviewObjects={
-  "cell phone":{label:"Phone visible",min:.24,immediate:.62},
-  book:{label:"Book visible",min:.34,immediate:.72},
-  laptop:{label:"Laptop visible",min:.34,immediate:.70}
-};
-const objectIou=(a,b)=>{
-  const w=Math.max(0,Math.min(a.originX+a.width,b.originX+b.width)-Math.max(a.originX,b.originX));
-  const h=Math.max(0,Math.min(a.originY+a.height,b.originY+b.height)-Math.max(a.originY,b.originY));
-  return w*h/(a.width*a.height+b.width*b.height-w*h);
-};
-export function objectObservations(detections){
-  const boxes=[];
-  const sorted=detections.map(x=>({label:x.categories?.[0]?.categoryName,score:x.categories?.[0]?.score,box:x.boundingBox}))
-    .filter(({label,score,box})=>{
-      const limit=label==="person"?.27:Object.hasOwn(reviewObjects,label)?reviewObjects[label].min:Infinity;
-      return Number.isFinite(score) && score>=limit && box && box.width>0 && box.height>0;
-    }).sort((a,b)=>b.score-a.score);
-  for(const x of sorted)if(!boxes.some(y=>x.label===y.label && objectIou(x.box,y.box)>.56))boxes.push(x);
-  const people=boxes.filter(x=>x.label==="person");
-  const signals={};
-  if(people.length>=2)signals["multiple-people"]={label:"Multiple people in view",immediate:people[1].score>=.54};
-  for(const x of boxes){
-    if(Object.hasOwn(reviewObjects,x.label) && !signals[x.label]){
-      const rule=reviewObjects[x.label];
-      signals[x.label]={label:rule.label,immediate:x.score>=rule.immediate};
-    }
-  }
-  return {boxes,personCount:people.length,signals};
-}
-// Two adjacent detections are sufficient at normal inference cadence. A single
-// strong detection is visible immediately but isn't logged as a sustained event.
-export class CameraSignal{
-  previous=null;count=0;
-  update(found,now){
-    if(!found){this.previous=null;this.count=0;return false;}
-    if(this.previous===null || now-this.previous>3500)this.count=0;
-    this.previous=now;
-    return ++this.count===2;
-  }
-}
-export class FaceConsensus{
-  values=[];previous=null;
-  reset(){this.values=[];this.previous=null;}
-  update(distance,now){
-    if(this.previous!==null && now-this.previous>6500)this.reset();
-    this.previous=now;
-    this.values.push(distance);
-    if(this.values.length>3)this.values.shift();
-    const n=this.values.length;
-    if(n<3)return {n,result:null,median:null};
-    const median=[...this.values].sort((a,b)=>a-b)[1];
-    const result=this.values.every(x=>x<=.55)?"match":this.values.every(x=>x>=.65)?"mismatch":"uncertain";
-    return {n,result,median};
-  }
 }

@@ -52,26 +52,21 @@ def capture(folder, config, stop):
     except ImportError as exc:
         raise RuntimeError("Install requirements-camera.txt (or use Demo without camera dependencies).") from exc
     system = ProctoringSystem(config["student_id"], config["exam_id"],
+                             enable_framing=config.get("framing", False),
                              enable_face=config["identity"], enable_eye=config["gaze"],
                              enable_object=config["objects"], enable_audio=config["audio"],
                              enable_liveness=config["liveness"],
                              report_dir=str(folder), capture_evidence=config["evidence"])
-    last = 0.0
 
     def preview(frame, state):
-        nonlocal last
-        tick = time.monotonic()
-        if tick - last < 0.20:
-            return
         ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 76])
         if not ok:
             raise RuntimeError("The camera preview could not be encoded.")
         atomic(folder / "preview.jpg", jpeg.tobytes())
         save(folder / "live.json", {**state, "updated": now()})
-        last = tick
 
     if not stop():
-        system.run(preview=preview, should_stop=stop, camera_index=config["camera_index"])
+        system.run(preview=preview, should_stop=stop, camera_index=config["camera_index"], preview_interval=.2)
 
 
 def main():

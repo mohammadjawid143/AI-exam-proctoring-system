@@ -27,7 +27,7 @@ class DeepFaceAuthenticator:
         face_threshold=0.55,
         detector_backend=DETECTOR_BACKEND,
         model_name=MODEL_NAME,
-        enforce_detection=False,
+        enforce_detection=True,
         align=True,
         max_frame_side=640
     ):

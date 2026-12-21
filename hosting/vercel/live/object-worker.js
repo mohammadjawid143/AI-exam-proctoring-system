@@ -1,40 +1,49 @@
 "use strict";
-const VISION="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/";
-const OBJECT_MODELS=[
-  "/models/objects-lite0-0720bf24.tflite",
-  "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite",
-  "https://huggingface.co/litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0/resolve/2c3b3e2fc45b9fddf8ef8ad03a63ca874458add6/efficientdet_lite0_int8.tflite"
-];
-const MODEL_SHA="0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb";
-async function objectWeights(){
-  for(const url of OBJECT_MODELS){
-    try{
-      const response=await fetch(url,{credentials:"omit",signal:AbortSignal.timeout(url.startsWith("/")?18000:8500)});
-      if(!response.ok)continue;
-      const bytes=await response.arrayBuffer();
-      if(bytes.byteLength!==4602795)continue;
-      const digest=await crypto.subtle.digest("SHA-256",bytes);
-      const sha=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,"0")).join("");
-      if(sha===MODEL_SHA)return new Uint8Array(bytes);
-    }catch(_){/* try the pinned mirror */}
-  }
-  throw Error("Could not load verified object model");
+const ORT="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.2/dist/";
+const MODEL="https://huggingface.co/besit/yolo-onnx/resolve/a1aeb3042b111ffc6b3335aba96f55b83c66cb8e/yolo26s.onnx";
+const DIGEST="5f19621d5473aff7d74eb7930853afb2fbd9510d42194ceb0b142c418de9f954";
+
+async function weights(){
+  const response=await fetch(MODEL,{credentials:"omit",signal:AbortSignal.timeout(100000)});
+  if(!response.ok)throw Error("Could not fetch YOLO26s");
+  const bytes=await response.arrayBuffer();
+  const hash=await crypto.subtle.digest("SHA-256",bytes);
+  const hex=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,"0")).join("");
+  if(hex!==DIGEST)throw Error("Unexpected YOLO26s weights");
+  return new Uint8Array(bytes);
 }
-let detector;
-self.onmessage=async({data:{id,type,frame,now}})=>{
+
+let session,ctx,tensor,vision;
+async function initialize(){
+  const [ort,helpers,bytes]=await Promise.all([import(ORT+"ort.wasm.min.mjs"),import("./vision.mjs"),weights()]);
+  vision=helpers;
+  ort.env.wasm.numThreads=1;
+  ort.env.wasm.wasmPaths=ORT;
+  session=await ort.InferenceSession.create(bytes,{executionProviders:["wasm"]});
+  const size=vision.SIZE;
+  ctx=new OffscreenCanvas(size,size).getContext("2d",{willReadFrequently:true});
+  tensor=new ort.Tensor("float32",new Float32Array(3*size*size),[1,3,size,size]);
+}
+
+async function detect(frame){
+  const fit=vision.letterbox(frame.width,frame.height),size=vision.SIZE;
+  ctx.fillStyle="#727272";
+  ctx.fillRect(0,0,size,size);
+  ctx.drawImage(frame,fit.left,fit.top,fit.w,fit.h);
+  vision.rgbTensor(ctx.getImageData(0,0,size,size).data,tensor.data);
+  const output=await session.run({[session.inputNames[0]]:tensor});
+  const rows=output[session.outputNames[0]];
   try{
-    if(type==="init"){
-      const {FilesetResolver,ObjectDetector}=await import(VISION+"vision_bundle.mjs");
-      const [files,modelAssetBuffer]=await Promise.all([FilesetResolver.forVisionTasks(VISION+"wasm"),objectWeights()]);
-      detector=await ObjectDetector.createFromOptions(files,{baseOptions:{modelAssetBuffer,delegate:"CPU"},
-        runningMode:"VIDEO",scoreThreshold:.22,maxResults:24,
-        categoryAllowlist:["person","cell phone","book","laptop"]},new OffscreenCanvas(1,1));
-      postMessage({id,value:true});
-    }else if(type==="detect"){
-      if(!detector)throw Error("Object detector not ready");
-      const {detections}=detector.detectForVideo(frame,now);
-      postMessage({id,value:{detections,width:frame.width,height:frame.height}});
-    }else throw Error("Unsupported operation");
+    if(rows.dims.length!==3 || rows.dims[2]!==6)throw Error("Unexpected YOLO output");
+    return vision.parseYolo(rows.data,fit);
+  }finally{rows.dispose();}
+}
+
+self.onmessage=async({data:{id,type,frame}})=>{
+  try{
+    if(type==="init"){await initialize();postMessage({id,value:true});}
+    else if(type==="detect" && session)postMessage({id,value:await detect(frame)});
+    else throw Error("Object detector not ready");
   }catch(e){postMessage({id,error:e.message??"Object model error"});}
   finally{frame?.close();}
 };

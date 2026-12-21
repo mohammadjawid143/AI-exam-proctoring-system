@@ -1,88 +1,3 @@
-# import cv2
-# from object_detection.cheating_object_detector import CheatingObjectDetector
-
-
-# def run_object_detection_test():
-#     detector = CheatingObjectDetector(
-#         model_path="yolov8n.pt",
-#         confidence_threshold=0.45
-#     )
-
-#     cap = cv2.VideoCapture(0)
-
-#     if not cap.isOpened():
-#         print("Error: Camera could not be opened.")
-#         return
-
-#     print("Cheating Object Detection started.")
-#     print("Press 'q' to quit.")
-
-#     while True:
-#         ret, frame = cap.read()
-
-#         if not ret:
-#             print("Error: Could not read frame.")
-#             break
-
-#         cheating_detected, detected_objects = detector.detect_objects(frame)
-
-#         for obj in detected_objects:
-#             x1, y1, x2, y2 = obj["box"]
-#             name = obj["name"]
-#             confidence = obj["confidence"]
-
-#             if obj["is_cheating_object"]:
-#                 color = (0, 0, 255)
-#                 label = f"CHEATING: {name} {confidence:.2f}"
-#             else:
-#                 color = (0, 255, 0)
-#                 label = f"{name} {confidence:.2f}"
-
-#             cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
-
-#             cv2.putText(
-#                 frame,
-#                 label,
-#                 (x1, y1 - 10),
-#                 cv2.FONT_HERSHEY_SIMPLEX,
-#                 0.6,
-#                 color,
-#                 2
-#             )
-
-#         if cheating_detected:
-#             cv2.putText(
-#                 frame,
-#                 "WARNING: CHEATING OBJECT DETECTED",
-#                 (20, 40),
-#                 cv2.FONT_HERSHEY_SIMPLEX,
-#                 0.8,
-#                 (0, 0, 255),
-#                 2
-#             )
-#         else:
-#             cv2.putText(
-#                 frame,
-#                 "No cheating object",
-#                 (20, 40),
-#                 cv2.FONT_HERSHEY_SIMPLEX,
-#                 0.8,
-#                 (0, 255, 0),
-#                 2
-#             )
-
-#         cv2.imshow("Cheating Object Detection", frame)
-
-#         if cv2.waitKey(1) & 0xFF == ord("q"):
-#             break
-
-#     cap.release()
-#     cv2.destroyAllWindows()
-
-
-# if __name__ == "__main__":
-#     run_object_detection_test()
-
 import time
 import cv2
 from object_detection.cheating_object_detector import CheatingObjectDetector
@@ -94,8 +9,8 @@ COLOR_OK      = (0, 255, 0)
 COLOR_FPS     = (255, 255, 0)
 COLOR_WARN_BG = (0, 0, 180)
 
-WARNING_TEXT  = "WARNING: CHEATING DETECTED"
-SAFE_TEXT     = "All clear"
+WARNING_TEXT  = "Object candidate - review"
+SAFE_TEXT     = "No candidate"
 
 
 def _draw_box(frame, obj: dict) -> None:
@@ -106,7 +21,7 @@ def _draw_box(frame, obj: dict) -> None:
     is_cheat        = obj["is_cheating_object"]
 
     color = COLOR_CHEAT if is_cheat else COLOR_OK
-    prefix = "CHEAT: " if is_cheat else ""
+    prefix = "Review: " if is_cheat else ""
     label  = f"{prefix}{name} {conf:.2f}"
 
     cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
@@ -142,10 +57,10 @@ def _draw_status(frame, cheating_detected: bool, fps: float) -> None:
 
 def run_object_detection_test(
     camera_index: int = 0,
-    model_path: str  = "yolo11n.pt",   # use the nano model for low CPU
-    confidence: float = 0.45,
-    img_size: int    = 320,            # 320 is much lighter than 640
-    skip_frames: int = 2,              # inference every N frames
+    model_path: str | None = None,
+    confidence: float | None = None,
+    img_size: int    = 640,
+    skip_frames: int = 1,              # inference every N frames
     display_width: int = 0,            # 0 = keep original; e.g. 640 to shrink
 ) -> None:
     detector = CheatingObjectDetector(

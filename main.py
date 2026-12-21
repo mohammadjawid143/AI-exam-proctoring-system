@@ -20,7 +20,7 @@ def start_exam():
             student_id=student_id,
             exam_id=exam_id,
 
-            # Student identity verification with DeepFace.
+            # Student identity verification with YuNet and SFace.
             enable_face=True,
 
             # Separate CNN liveness detection.
@@ -64,7 +64,7 @@ def test_liveness_detection():
 
 def test_face_identity():
     """
-    Test only student identity verification with DeepFace.
+    Test only student identity verification with YuNet and SFace.
     This does not run liveness detection.
     """
     try:

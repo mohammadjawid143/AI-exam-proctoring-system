@@ -1,7 +1,6 @@
 """Run with the staged FastAPI app first on PYTHONPATH."""
 
 import csv
-import hashlib
 import io
 import unittest
 from unittest.mock import patch
@@ -28,32 +27,12 @@ class HostedAppTest(unittest.TestCase):
             self.assertIn("default-src 'none'", live.headers["content-security-policy"])
             self.assertIn("Face verification reference", live.text)
             self.assertIn("form-action 'none'", live.headers["content-security-policy"])
-            for path in ("/static/live.css", "/static/live.mjs", "/static/gaze.mjs", "/static/engines.mjs", "/static/modules.mjs", "/static/identity-worker.js", "/static/object-worker.js"):
+            for path in ("/static/live.css", "/static/live.mjs", "/static/gaze.mjs", "/static/vision.mjs", "/static/engines.mjs", "/static/modules.mjs", "/static/identity-worker.js", "/static/object-worker.js"):
                 self.assertEqual(browser.get(path).status_code, 200)
             worker_policy = browser.get("/static/identity-worker.js").headers["content-security-policy"]
             self.assertIn("script-src blob: 'wasm-unsafe-eval'", worker_policy)
             self.assertNotIn("@vladmandic", live.headers["content-security-policy"])
             self.assertEqual(browser.post("/live", headers=CONTROL, content=b"frame").status_code, 405)
-
-    def test_immutable_model_endpoint_only_serves_verified_bytes(self):
-        from app import OBJECT_MODEL_SOURCES, verified_object_model
-
-        expected = b"small fixture for testing the fixed public model route"
-        verified_object_model.cache_clear()
-        self.addCleanup(verified_object_model.cache_clear)
-        with TestClient(app, base_url=HOST) as browser, \
-              patch("app.OBJECT_MODEL_LENGTH", len(expected)), \
-              patch("app.OBJECT_MODEL_SHA", hashlib.sha256(expected).hexdigest()), \
-              patch("app.urlopen", side_effect=[io.BytesIO(b"incorrect"), io.BytesIO(expected)]) as fetch:
-            path = "/models/objects-lite0-0720bf24.tflite"
-            model = browser.get(path + "?source=https://invalid.example/")
-            self.assertEqual(model.content, expected)  # TestClient transparently decodes gzip.
-            self.assertEqual(model.headers["content-encoding"], "gzip")
-            self.assertIn("immutable", model.headers["cache-control"])
-            self.assertEqual([call.args[0].full_url for call in fetch.call_args_list], list(OBJECT_MODEL_SOURCES))
-            self.assertEqual(browser.get(path).content, expected)
-            self.assertEqual(fetch.call_count, 2)
-            self.assertEqual(browser.post(path, headers=CONTROL, content=b"camera").status_code, 405)
 
     def test_real_backend_workflow_and_request_boundaries(self):
         with TestClient(app, base_url=HOST) as browser, patch("app.clock", return_value=1767225610) as now:

@@ -1,8 +1,8 @@
 "use strict";
 const el = id => document.getElementById(id);
-const names = {gaze:"Gaze", objects:"Objects", identity:"Identity", liveness:"Liveness", audio:"Audio", system:"System"};
+const names = {gaze:"Gaze", objects:"Objects", identity:"Face", liveness:"Liveness", audio:"Audio", system:"System"};
 const states = {live:"Live", starting:"Starting", stopping:"Ending", waiting:"Waiting for frames", finished:"Ended", failed:"Failed"};
-const fields = ["gaze","objects","identity","liveness","audio","evidence","consent"];
+const fields = ["gaze","objects","framing","identity","liveness","audio","evidence","consent"];
 let selected = "", active = null, rows = [], limit = 30, busy = false, timer, requestEpoch = 0;
 let userSelected = false, previewRequest = 0, previewSession = "", frameTimer, historySignature = "";
 let timelineSignature = "", seenError = "";
@@ -219,6 +219,11 @@ async function refresh() {
   }
 }
 el("mode").addEventListener("change",source);
+for (const [current,other] of [["identity","framing"],["framing","identity"]]) {
+  el(current).addEventListener("change", () => {
+    if (el(current).checked) el(other).checked = false;
+  });
+}
 el("history").addEventListener("change", () => {
   userSelected = true; select(el("history").value); error(""); refresh();
 });

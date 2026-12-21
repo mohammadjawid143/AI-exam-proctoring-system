@@ -8,7 +8,8 @@ from datetime import datetime
 
 
 class LatestFrameWorker:
-    def __init__(self, name, process_func):
+    def __init__(self, name, process_func, *, capture_evidence=True):
+        self.capture_evidence = capture_evidence
         self.name = name
         self.process_func = process_func
 
@@ -61,7 +62,7 @@ class LatestFrameWorker:
                 continue
 
             try:
-                evidence_frame = frame.copy()
+                evidence_frame = frame.copy() if self.capture_evidence else None
                 result = self.process_func(frame)
                 if isinstance(result, dict):
                     result = {**result, "evidence_frame": evidence_frame, "captured_at": captured_at}
@@ -72,6 +73,7 @@ class LatestFrameWorker:
 
             except Exception as error:
                 with self.result_lock:
+                    self.latest_result = None
                     self.latest_error = {
                         "worker": self.name,
                         "error": str(error),
