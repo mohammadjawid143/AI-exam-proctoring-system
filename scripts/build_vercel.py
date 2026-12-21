@@ -35,7 +35,14 @@ copyfile(src / "style.css", assets / "style.css")
 copyfile(repo / "hosting" / "vercel" / "app.py", out / "app.py")
 copyfile(repo / "requirements-web.txt", out / "requirements.txt")
 copyfile(repo / "hosting" / "vercel" / "build_models.py", out / "build_models.py")
-(out / "pyproject.toml").write_text('[tool.vercel.scripts]\nbuild = "python build_models.py"\n')
+deps = [line.strip() for line in (repo / "requirements-web.txt").read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")]
+(out / "pyproject.toml").write_text(
+    '[project]\nname = "exam-monitor-hosted"\nversion = "1.0.0"\n'
+    'requires-python = ">=3.12,<3.13"\n'
+    f'dependencies = {json.dumps(deps)}\n'
+    '\n[tool.vercel.scripts]\nbuild = "python build_models.py"\n'
+)
 (out / ".gitignore").write_text("/public/model-assets/\n")
 (out / ".python-version").write_text("3.12\n")
 (out / "vercel.json").write_text(json.dumps({
