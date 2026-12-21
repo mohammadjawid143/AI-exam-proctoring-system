@@ -1,5 +1,5 @@
 import {Gaze,CALIBRATION} from "./gaze.mjs";
-import {names,methods,reportOutcome,moduleIndicator,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance} from "./modules.mjs";
+import {names,methods,reportOutcome,moduleIndicator,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance,objectObservations,reviewObjects,CameraSignal,FaceConsensus} from "./modules.mjs";
 import {MESH,loadMesh,objectEngine,identityEngine,referenceBitmap} from "./engines.mjs";
 
 const el=id=>document.getElementById(id);
@@ -127,9 +127,12 @@ function draw(r){
   const w=video.videoWidth,h=video.videoHeight;
   if(overlay.width!==w)overlay.width=w;if(overlay.height!==h)overlay.height=h;
   canvas.clearRect(0,0,w,h);
-  if(performance.now()-(r.objectAt??-10000)>1500 || r.rows.objects?.state==="unavailable")return;
-  canvas.strokeStyle="#ffd186";canvas.lineWidth=3;
-  for(const {box} of r.boxes??[])canvas.strokeRect(box.originX,box.originY,box.width,box.height);
+  if(performance.now()-(r.objectDrawAt??-10000)>1800 || r.rows.objects?.state==="unavailable")return;
+  canvas.lineWidth=3;
+  for(const {box,label} of r.boxes??[]){
+    canvas.strokeStyle=r.objectAlerts?.has(label==="person"?"multiple-people":label)?"#ff667a":"#ffd186";
+    canvas.strokeRect(box.originX,box.originY,box.width,box.height);
+  }
 }
 function showGuide(r,detail){
   guide.hidden=!r.camera?.active || !r.rows.gaze || r.rows.gaze.state==="unavailable" || r.gaze.progress>=CALIBRATION;
@@ -207,10 +210,14 @@ async function initIdentity(r,file){
     if(run!==r || !r.camera?.active)return;
     photo=await referenceBitmap(file);
     const found=await cutoff(compare(photo),20000,"Could not analyze the reference photo.",
-      rows=>rows.forEach(x=>x.descriptor.fill(0)));
-    if(run!==r || !r.camera?.active){found.forEach(x=>x.descriptor.fill(0));return;}
-    if(found.length!==1){found.forEach(x=>x.descriptor.fill(0));throw Error("Reference photo must show exactly one detectable face.");}
-    r.referenceDescriptor=found[0].descriptor;
+      x=>x.descriptor?.fill(0));
+    if(run!==r || !r.camera?.active){found.descriptor?.fill(0);return;}
+    if(found.count!==1)throw Error("Reference photo must show exactly one detectable face.");
+    if(!found.descriptor){
+      unavailable(r,"identity","Choose a clear, front-facing reference photo with one large, fully visible face.");
+      worker.close();return;
+    }
+    r.referenceDescriptor=found.descriptor;
     r.compare=compare;
     status(r,"identity","waiting","Reference ready · face the camera");
     record(r,"identity","info","Local reference loaded");
@@ -220,53 +227,65 @@ async function initIdentity(r,file){
     unavailable(r,"identity",known.includes(e.message)?e.message:"Could not analyze the reference photo or load face verification.");
   }finally{if(photo){photo.width=0;photo.height=0;}}
 }
-const objectFlags=new Set(["cell phone","book","laptop"]);
+const objectSignals=["multiple-people",...Object.keys(reviewObjects)];
 async function analyzeObjects(r,now){
-  if(!r.objects || r.objectsBusy || now-(r.objectAt??-10000)<750 || r.rows.objects.state==="unavailable")return;
+  if(!r.objects || r.objectsBusy || now-(r.objectAt??-10000)<470 || r.rows.objects.state==="unavailable")return;
   r.objectAt=now;r.objectsBusy=true;
   try{
-    const det=await cutoff(r.objects.sample(video,now),25000,"Object sample timed out.");
+    const w=video.videoWidth,h=video.videoHeight;
+    const {detections,width,height}=await cutoff(r.objects.sample(video,now),25000,"Object sample timed out.");
     if(run!==r || r.rows.objects.state==="unavailable" || !r.camera?.active)return;
-    r.boxes=det.filter(x=>x.categories?.[0]).map(x=>({label:x.categories[0].categoryName,score:x.categories[0].score,box:x.boundingBox}));
-    const flags=[...new Set(r.boxes.map(x=>x.label).filter(x=>objectFlags.has(x)))].sort();
-    for(const label of objectFlags){
-      if(r.objectStreaks[label].update(flags.includes(label)?label:null,now,1200,2000))record(r,"objects","review","Model detected "+label+" in consecutive samples");
+    const {boxes,personCount,signals}=objectObservations(detections);
+    r.objectDrawAt=performance.now();
+    r.boxes=boxes.map(({box,...x})=>({...x,box:{originX:box.originX*w/width,originY:box.originY*h/height,
+      width:box.width*w/width,height:box.height*h/height}}));
+    r.objectAlerts=new Set();
+    for(const key of objectSignals){
+      const signal=signals[key],tracker=r.objectStreaks[key];
+      if(tracker.update(!!signal,now))record(r,"objects","review",signal.label+" in consecutive samples");
+      if(signal && (signal.immediate || tracker.count>=2))r.objectAlerts.add(key);
     }
-    const found=[...new Set(r.boxes.map(x=>x.label))].slice(0,6);
-    status(r,"objects","active",found.length?found.join(", "):"No supported objects detected in this sample",
-      {sample:true,observed:true,attention:flags.some(label=>r.objectStreaks[label].fired)?"review":null,
-        metrics:{last_detections:r.boxes.map(({label,score})=>({label,confidence:+score.toFixed(3)}))}});
+    const detail=[personCount===1?"1 person detected":personCount+" people detected",
+      ...Object.entries(signals).filter(([key])=>key!=="multiple-people").map(([key,x])=>x.label+(r.objectAlerts.has(key)?"":" · checking"))];
+    status(r,"objects","active",detail.join(" · "),
+      {sample:true,observed:true,attention:r.objectAlerts.has("multiple-people")?"multiple-people":r.objectAlerts.size?"review":null,
+        metrics:{person_count:personCount,review_signals:[...r.objectAlerts],
+          last_detections:boxes.map(({label,score})=>({label,confidence:+score.toFixed(3)}))}});
   }catch(e){console.warn("Object inference:",e.message);r.objectWorker?.close();unavailable(r,"objects","Object inference stopped. Try a new session.");}
   finally{r.objectsBusy=false;}
 }
 async function analyzeIdentity(r,now){
-  if(!r.compare || r.identityBusy || now-(r.identityAt??-10000)<1150 || r.rows.identity.state==="unavailable")return;
+  if(!r.compare || r.identityBusy || now-(r.identityAt??-10000)<680 || r.rows.identity.state==="unavailable")return;
   r.identityAt=now;r.identityBusy=true;
   try{
-    const found=await cutoff(r.compare(video),35000,"Face verification timed out.",
-      rows=>rows.forEach(x=>x.descriptor.fill(0)));
+    const found=await cutoff(r.compare(video),35000,"Face verification timed out.",x=>x.descriptor?.fill(0));
     try{
       if(run!==r || r.rows.identity.state==="unavailable" || !r.camera?.active)return;
-      if(found.length!==1){
-        r.distances=[];r.identityStreak.update(null,now,0,0);
-        const key=found.length?"multiple-faces":"no-face";
-        const detail=found.length?"More than one face · comparison paused":"No face in camera · comparison paused";
-        if(r.facePresence.update(key,now,1000,12000))record(r,"identity","review",detail);
-        status(r,"identity","waiting",detail,{sample:true,attention:key,metrics:{face_presence:key,last_comparison:null,median_distance:null}});return;
+      const empty={last_comparison:null,median_distance:null};
+      if(found.count!==1){
+        r.faceConsensus.reset();r.identityStreak.update(null,now,0,0);
+        const key=found.count?"multiple-faces":"no-face";
+        const detail=found.count?"More than one face · comparison paused":"No face in camera · comparison paused";
+        if(r.facePresence.update(key,now,650,3500))record(r,"identity","review",detail);
+        status(r,"identity","waiting",detail,{sample:true,attention:key,metrics:{...empty,face_presence:key}});return;
       }
-      if(r.facePresence.key && r.facePresence.fired)record(r,"identity","info","One face is visible again · comparison resumed");
+      if(r.facePresence.key && r.facePresence.fired)record(r,"identity","info","One face is visible again");
       r.facePresence.update(null,now,0,0);
-      if(r.previousIdentity && now-r.previousIdentity>12000)r.distances=[];
-      r.previousIdentity=now;
-      r.distances.push(faceDistance(r.referenceDescriptor,found[0].descriptor));
-      if(r.distances.length>3)r.distances.shift();
-      if(r.distances.length<3){status(r,"identity","waiting","Checking "+r.distances.length+" / 3",{sample:true,metrics:{face_presence:"one-face"}});return;}
-      const d=[...r.distances].sort((a,b)=>a-b)[1];
-      const result=d<=.55?"Reference likely matches":d>=.65?"Possible reference mismatch":"Uncertain comparison";
-      if(r.identityStreak.update(d>=.65?"mismatch":null,now,2500,12000))record(r,"identity","review","Repeated possible reference mismatch");
-      status(r,"identity",d>.55&&d<.65?"inconclusive":"active",result,
-        {sample:true,observed:true,attention:d>=.65?"review":null,metrics:{face_presence:"one-face",last_comparison:result,median_distance:+d.toFixed(3)}});
-    }finally{found.forEach(x=>x.descriptor.fill(0));}
+      if(!found.descriptor){
+        r.faceConsensus.reset();r.identityStreak.update(null,now,0,0);
+        status(r,"identity","inconclusive",found.quality??"Use a clear, forward-facing view.",
+          {sample:true,metrics:{...empty,face_presence:"low-quality"}});return;
+      }
+      const {n,result,median}=r.faceConsensus.update(faceDistance(r.referenceDescriptor,found.descriptor),now);
+      if(!result){
+        status(r,"identity","waiting","Checking "+n+" / 3 clear samples",{sample:true,metrics:{...empty,face_presence:"one-face"}});return;
+      }
+      const detail={match:"Reference likely matches",mismatch:"Possible reference mismatch",uncertain:"Uncertain comparison · keep facing the camera"}[result];
+      if(r.identityStreak.update(result==="mismatch"?"mismatch":null,now,0,6500))record(r,"identity","review",detail+" across three clear samples");
+      status(r,"identity",result==="uncertain"?"inconclusive":"active",detail,
+        {sample:true,observed:result!=="uncertain",attention:result==="mismatch"?"review":null,
+          metrics:{face_presence:"one-face",last_comparison:result,median_distance:+median.toFixed(3)}});
+    }finally{found.descriptor?.fill(0);}
   }catch(e){console.warn("Face comparison:",e.message);r.identity?.close();unavailable(r,"identity","Face comparison stopped. Try a new session.");}
   finally{r.identityBusy=false;}
 }
@@ -296,7 +315,7 @@ async function cameraRun(r,file){
   const group=r.ids.filter(id=>id!=="audio");
   if(!group.length)return;
   try{
-    const stream=await cutoff(navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:"user"},audio:false}),
+    const stream=await cutoff(navigator.mediaDevices.getUserMedia({video:{width:{ideal:960},height:{ideal:720},facingMode:"user"},audio:false}),
       45000,"No response to the camera permission request.",release);
     if(run!==r){release(stream);return;}
     r.camera=stream;
@@ -380,8 +399,8 @@ function startRun(){
   const rows=Object.fromEntries(chosen.map(id=>[id,{module:id,method:methods[id],state:"waiting",
     detail:"Waiting for "+(id==="audio"?"microphone":"camera")+" permission…",samples:0,observed:false,metrics:{}}]));
   const r={ids:chosen,rows,reviewCount:0,startAt:performance.now(),lastTime:-1,gaze:new Gaze(),gazeStreak:new Streak(),
-    objectStreaks:Object.fromEntries([...objectFlags].map(x=>[x,new Streak()])),
-    identityStreak:new Streak(),facePresence:new Streak(),distances:[],challenge:new Challenge(crypto.getRandomValues(new Uint8Array(1))[0]%2?1:-1)};
+    objectStreaks:Object.fromEntries(objectSignals.map(x=>[x,new CameraSignal()])),
+    identityStreak:new Streak(),facePresence:new Streak(),faceConsensus:new FaceConsensus(),challenge:new Challenge(crypto.getRandomValues(new Uint8Array(1))[0]%2?1:-1)};
   run=r;
   report={schema_version:2,mode:"real-on-device",started:new Date().toISOString(),ended:null,modules:rows,events:[],omitted:0};
   eventsList.replaceChildren();saveReport.disabled=true;reference.value="";

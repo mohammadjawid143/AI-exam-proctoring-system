@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {Challenge,Sound,Streak,faceDistance,reportOutcome,moduleIndicator,calibrationHint} from "./modules.mjs";
+import {Challenge,Sound,Streak,faceDistance,reportOutcome,moduleIndicator,calibrationHint,objectObservations,CameraSignal,FaceConsensus} from "./modules.mjs";
 test("A sustained observation requires consecutive samples and fires once",()=>{
   const s=new Streak();
   assert.equal(s.update("phone",0,1200,900),false);
@@ -62,4 +62,44 @@ test("Only the affected module gets an error or review label",()=>{
   for(const state of ["waiting","off","starting","calibrating","active","passed","muted","inconclusive"]){
     assert.deepEqual(moduleIndicator(state),{tone:"normal",label:null});
   }
+});
+
+const detection=(categoryName,score,originX,originY,width,height)=>({
+  categories:[{categoryName,score}],boundingBox:{originX,originY,width,height}
+});
+test("Counts distinct people, preserves smaller relevant objects and suppresses overlapping duplicates",()=>{
+  const rows=[
+    detection("person",.96,9,10,90,200),detection("person",.55,12,12,89,198),
+    detection("person",.72,80,10,84,180),detection("cell phone",.32,45,55,15,28),
+    detection("book",.21,5,5,50,60),detection("bottle",.92,160,160,40,60)
+  ];
+  const {personCount,signals,boxes}=objectObservations(rows);
+  assert.equal(personCount,2);
+  assert.deepEqual(Object.keys(signals),["multiple-people","cell phone"]);
+  assert.equal(signals["multiple-people"].immediate,true);
+  assert.equal(signals["cell phone"].immediate,false);
+  assert.deepEqual(boxes.map(x=>x.label),["person","person","cell phone"]);
+  assert.equal(moduleIndicator("active","multiple-people").tone,"danger");
+});
+test("Object review logs only consecutive observations and resets after a blank or gap",()=>{
+  const flag=new CameraSignal();
+  assert.equal(flag.update(true,0),false);
+  assert.equal(flag.update(true,700),true);
+  assert.equal(flag.update(true,1400),false);
+  assert.equal(flag.update(true,5200),false);
+  assert.equal(flag.update(false,5700),false);
+  assert.equal(flag.update(true,6300),false);
+  assert.equal(flag.update(true,7000),true);
+});
+test("Face verification does not carry a stale match into a mixed or interrupted comparison",()=>{
+  const s=new FaceConsensus();
+  assert.equal(s.update(.41,0).result,null);
+  assert.equal(s.update(.45,750).result,null);
+  assert.equal(s.update(.49,1500).result,"match");
+  assert.equal(s.update(.74,2250).result,"uncertain");
+  s.reset();
+  assert.equal(s.update(.72,3100).result,null);
+  assert.equal(s.update(.80,3800).result,null);
+  assert.equal(s.update(.67,4500).result,"mismatch");
+  assert.equal(s.update(.68,11300).n,1);
 });

@@ -26,12 +26,13 @@ self.onmessage=async({data:{id,type,frame,now}})=>{
       const {FilesetResolver,ObjectDetector}=await import(VISION+"vision_bundle.mjs");
       const [files,modelAssetBuffer]=await Promise.all([FilesetResolver.forVisionTasks(VISION+"wasm"),objectWeights()]);
       detector=await ObjectDetector.createFromOptions(files,{baseOptions:{modelAssetBuffer,delegate:"CPU"},
-        runningMode:"VIDEO",scoreThreshold:.5,maxResults:12},new OffscreenCanvas(1,1));
+        runningMode:"VIDEO",scoreThreshold:.22,maxResults:24,
+        categoryAllowlist:["person","cell phone","book","laptop"]},new OffscreenCanvas(1,1));
       postMessage({id,value:true});
     }else if(type==="detect"){
       if(!detector)throw Error("Object detector not ready");
       const {detections}=detector.detectForVideo(frame,now);
-      postMessage({id,value:detections});
+      postMessage({id,value:{detections,width:frame.width,height:frame.height}});
     }else throw Error("Unsupported operation");
   }catch(e){postMessage({id,error:e.message??"Object model error"});}
   finally{frame?.close();}

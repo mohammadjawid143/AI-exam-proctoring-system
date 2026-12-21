@@ -101,6 +101,20 @@ Open `demo-dist/index.html` in a browser, or serve that directory with a static 
 Click **Start demo**, wait for the example flags, then select **End active session**.
 Filter the timeline and use **CSV** or **JSON** to download a sample report.
 
+## Hosted browser workspace
+
+On the hosted workspace, the camera runs in the browser. Object detection uses
+EfficientDet-Lite0, not the desktop YOLO path. It counts separate visible people
+and can flag a second person, a phone, a book, or a laptop for human review. A
+brief, strong prediction can show a red indicator; repeated detections are
+logged in the session report. Objects outside the frame or unsupported object
+types may not be detected.
+
+Face verification compares one consenting participant to a locally selected
+photo. It pauses when the frame has no face, more than one face, or poor
+framing, and requires three recent, consistent comparisons before reporting a
+likely match or mismatch. Neither module establishes that cheating occurred.
+
 ## Monitor a real local camera
 
 1. Install `requirements-camera.txt` with the same virtual environment Python (in addition to the web dependencies). This gives you camera preview without the optional AI stack.

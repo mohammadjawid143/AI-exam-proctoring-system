@@ -13,14 +13,14 @@ function loadScript(url,integrity){
   return scripts.get(url);
 }
 export const loadMesh=()=>loadScript(MESH+"face_mesh.js","sha384-nKiz5QrpRlMQLw5nrZcprT7N9vmmAcIgV8TuGuep4x91V4JIPsXa+D44Wxj0guoa");
-function engine(path,type){
+function engine(path,type,maxSide){
   const worker=new Worker("/static/"+path);
   const pending=new Map();
   let seq=0,closed=false;
   function close(){
     if(closed)return;
     closed=true;worker.terminate();
-    for(const item of pending.values())item.reject(Error("Face verification worker stopped"));
+    for(const item of pending.values())item.reject(Error("Model worker stopped"));
     pending.clear();
   }
   worker.onerror=close;
@@ -31,7 +31,7 @@ function engine(path,type){
     if(error)item.reject(Error(error));else item.resolve(value);
   };
   function ask(type,frame,now){
-    if(closed){frame?.close();return Promise.reject(Error("Face verification worker stopped"));}
+    if(closed){frame?.close();return Promise.reject(Error("Model worker stopped"));}
     return new Promise((resolve,reject)=>{
       const id=++seq;pending.set(id,{resolve,reject});
       try{worker.postMessage({id,type,frame,now},frame?[frame]:[]);}
@@ -40,14 +40,14 @@ function engine(path,type){
   }
   return {ready:ask("init"),close,sample:async(frame,now)=>{
     const w=frame.videoWidth??frame.width,h=frame.videoHeight??frame.height;
-    const factor=Math.min(1,640/Math.max(w,h));
+    const factor=Math.min(1,maxSide/Math.max(w,h));
     const snapshot=await createImageBitmap(frame,{resizeWidth:Math.max(1,Math.round(w*factor)),
       resizeHeight:Math.max(1,Math.round(h*factor)),resizeQuality:"medium"});
     return ask(type,snapshot,now);
   }};
 }
-export const identityEngine=()=>engine("identity-worker.js","compare");
-export const objectEngine=()=>engine("object-worker.js","detect");
+export const identityEngine=()=>engine("identity-worker.js","compare",768);
+export const objectEngine=()=>engine("object-worker.js","detect",960);
 export async function referenceBitmap(file){
   if(!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size>8*1024*1024) throw Error("Use a JPEG, PNG or WebP, up to 8 MB.");
   const bmp=await createImageBitmap(file);
