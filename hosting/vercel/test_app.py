@@ -22,11 +22,12 @@ class HostedAppTest(unittest.TestCase):
             live = browser.get("/")
             self.assertEqual(live.content, browser.get("/live").content)
             self.assertEqual(live.status_code, 200)
-            self.assertIn("Start camera", live.text)
-            self.assertEqual(live.headers["permissions-policy"], "camera=(self), microphone=()")
+            self.assertIn("Start selected", live.text)
+            self.assertEqual(live.headers["permissions-policy"], "camera=(self), microphone=(self)")
             self.assertIn("default-src 'none'", live.headers["content-security-policy"])
-            self.assertIn("sha384-", live.text)
-            for path in ("/static/live.css", "/static/live.mjs", "/static/gaze.mjs"):
+            self.assertIn("Face verification reference", live.text)
+            self.assertIn("form-action 'none'", live.headers["content-security-policy"])
+            for path in ("/static/live.css", "/static/live.mjs", "/static/gaze.mjs", "/static/engines.mjs", "/static/modules.mjs"):
                 self.assertEqual(browser.get(path).status_code, 200)
             self.assertEqual(browser.post("/live", headers=CONTROL, content=b"frame").status_code, 405)
 

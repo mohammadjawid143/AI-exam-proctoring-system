@@ -26,7 +26,7 @@ html = html.replace("Records stay on this computer. Preview frames are not archi
 html = html.replace("Local research workstation", "Hosted FastAPI · Synthetic sessions only")
 html = html.replace('Synthetic only', 'Synthetic API · <a href="/live">Live webcam</a>', 1)
 (assets / "index.html").write_text(html, encoding="utf-8")
-for name in ("live.html", "live.css", "live.mjs", "gaze.mjs"):
+for name in ("live.html", "live.css", "live.mjs", "gaze.mjs", "modules.mjs", "engines.mjs"):
     copyfile(repo / "hosting" / "vercel" / "live" / name, assets / name)
 js = (src / "app.js").read_text(encoding="utf-8").replace("Local API online", "Hosted FastAPI online")
 js = js.replace("Local API unavailable", "Hosted FastAPI unavailable")

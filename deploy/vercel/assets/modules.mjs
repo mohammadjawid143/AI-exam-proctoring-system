@@ -1,0 +1,83 @@
+export const names={gaze:"Eye gaze",objects:"Object detection",audio:"Audio monitoring",identity:"Face verification",liveness:"Liveness challenge"};
+export const methods={gaze:"MediaPipe Face Mesh, calibrated iris/head tracking",objects:"EfficientDet-Lite0 (COCO)",audio:"Calibrated microphone sound level (not speech recognition)",identity:"face-api.js, one-to-one comparison with a locally selected reference",liveness:"Active blink and head-turn challenge (not a passive anti-spoof model)"};
+export const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
+export function reportOutcome(rows,events,totalReview=null){
+  const measured=rows.filter(x=>x.observed && ["active","passed"].includes(x.state)).length;
+  const complete=rows.length>0 && measured===rows.length;
+  const review=totalReview??events.filter(e=>e.kind==="review").length;
+  return {complete,measured,selected:rows.length,review,label:!complete?(review?"Incomplete coverage · observations to review":"Incomplete coverage"):review?"Observations to review":"No review observations in this session"};
+}
+export class Streak {
+  key=null; since=0; previous=0; fired=false;
+  update(key,now,after,maxGap){
+    if(this.key!==key || now-this.previous>maxGap){this.key=key;this.since=now;this.fired=false;}
+    this.previous=now;
+    if(key && !this.fired && now-this.since>=after){this.fired=true;return true;}
+    return false;
+  }
+}
+export class Sound {
+  baseline=[]; threshold=null; streak=new Streak();
+  sample(samples,now){
+    const rms=Math.sqrt(mean(Array.from(samples,x=>x*x)));
+    const db=Math.round(20*Math.log10(Math.max(rms,0.00001)));
+    if(this.threshold===null){
+      this.baseline.push(rms);
+      if(this.baseline.length>=30){
+        const mid=[...this.baseline].sort((a,b)=>a-b)[Math.floor(this.baseline.length/2)];
+        this.threshold=Math.max(.015,mid*2.8);
+      }
+      return {db,ready:false,flag:false};
+    }
+    const loud=rms>=this.threshold;
+    return {db,ready:true,loud,flag:this.streak.update(loud?"sound":null,now,2500,300),
+      thresholdDb:Math.round(20*Math.log10(this.threshold))};
+  }
+}
+const distance=(a,b,aspect)=>Math.hypot((a.x-b.x)*aspect,a.y-b.y);
+export function faceMotion(p,aspect){
+  const eye=(a,b,c,d,e,f)=>{
+    const span=distance(p[a],p[d],aspect);
+    return span>1e-5?(distance(p[b],p[f],aspect)+distance(p[c],p[e],aspect))/(span*2):NaN;
+  };
+  const corners=p[263].x-p[33].x;
+  return {ear:(eye(33,160,158,133,153,144)+eye(362,385,387,263,373,380))/2,
+    yaw:corners>1e-5?(p[4].x-(p[33].x+p[263].x)/2)/corners:NaN};
+}
+export class Challenge {
+  constructor(side){this.side=side;this.step="baseline";this.samples=[];this.blinks=0;this.closed=false;this.started=null;this.previous=null;}
+  update(motion,now){
+    if(["passed","inconclusive"].includes(this.step))return this.step;
+    if(this.started===null && motion)this.started=now;
+    if(this.started!==null && now-this.started>45000){this.step="inconclusive";return this.step;}
+    if(!motion || !Number.isFinite(motion.ear) || !Number.isFinite(motion.yaw)){
+      this.closed=false;this.previous=null;return this.step;
+    }
+    if(this.previous!==null && now-this.previous>1200)this.closed=false;
+    this.previous=now;
+    const {ear,yaw}=motion;
+    if(this.step==="baseline"){
+      if(ear>=.15 && Math.abs(yaw)<.30)this.samples.push(motion);
+      if(this.samples.length===10){
+        this.open=mean(this.samples.map(x=>x.ear));this.front=mean(this.samples.map(x=>x.yaw));this.step="blink";
+      }
+    }else if(this.step==="blink"){
+      if(ear<this.open*.64)this.closed=true;
+      if(this.closed && ear>this.open*.84){
+        this.closed=false;
+        if(++this.blinks===2)this.step="turn";
+      }
+    }else if(this.step==="turn" && (yaw-this.front)*this.side>.19){
+      this.step="return";
+    }else if(this.step==="return" && Math.abs(yaw-this.front)<.09){
+      this.step="passed";
+    }
+    return this.step;
+  }
+}
+export function faceDistance(a,b){
+  if(a.length!==128 || b.length!==128)throw Error("Unexpected face descriptor");
+  const d=Math.sqrt(a.reduce((s,x,i)=>s+(x-b[i])**2,0));
+  if(!Number.isFinite(d))throw Error("Invalid face descriptor");
+  return d;
+}

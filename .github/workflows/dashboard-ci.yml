@@ -78,7 +78,7 @@ jobs:
           "$PY" scripts/smoke_dashboard.py --output "$GITHUB_WORKSPACE/dist/demo"
       - name: Verify and build the browser-only demo
         run: |
-          node --test demo/engine.test.cjs hosting/vercel/live/gaze.test.mjs
+          node --test demo/engine.test.cjs hosting/vercel/live/*.test.mjs
           python demo/build.py dist/online-demo
           node --check dist/online-demo/app.js
           node --check dist/online-demo/engine.js

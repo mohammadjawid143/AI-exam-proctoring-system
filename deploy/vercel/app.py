@@ -1,7 +1,7 @@
-"""Hosted FastAPI entry point for the synthetic desk and browser gaze preview.
+"""Hosted FastAPI entry point for the synthetic desk and on-device monitoring.
 
 The browser cookie is disposable, untrusted simulation state, not authentication
-or an evidence record. The API does not receive media. The separate live page processes video in the browser.
+or an evidence record. The API does not receive media. The separate live page processes media in the browser.
 """
 import csv
 import io
@@ -119,15 +119,19 @@ async def policy(request, call_next):
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     live = request.url.path in ("/", "/live")
-    response.headers["Permissions-Policy"] = "camera=(self), microphone=()" if live else "camera=(), microphone=()"
+    response.headers["Permissions-Policy"] = "camera=(self), microphone=(self)" if live else "camera=(), microphone=()"
     response.headers["Referrer-Policy"] = "no-referrer"
     if live:
         # The legacy MediaPipe WASM bindings generate adapter functions at runtime.
         # Allow this only for the isolated, upload-free webcam document.
-        cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/"
+        cdn = ("https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/ "
+               "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/ "
+               "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/")
         response.headers["Content-Security-Policy"] = (
             f"default-src 'none'; script-src 'self' 'unsafe-eval' {cdn}; "
-            f"style-src 'self'; connect-src {cdn}; media-src 'self' blob:; "
+            f"style-src 'self'; connect-src 'self' {cdn} https://storage.googleapis.com/mediapipe-models/object_detector/ "
+            "https://huggingface.co/litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0/ https://us.aws.cdn.hf.co https://eu.aws.cdn.hf.co https://cas-bridge.xethub.hf.co; "
+            "media-src 'self' blob:; worker-src 'self' blob:; "
             "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
     elif request.url.path not in ("/docs", "/redoc"):
         response.headers["Content-Security-Policy"] = (

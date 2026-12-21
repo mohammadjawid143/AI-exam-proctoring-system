@@ -52,14 +52,24 @@ sessions, event timelines and CSV/JSON downloads. It is not a static preview.
 The session API is deliberately synthetic-only; it has no camera, audio, or
 media uploads. The browser cookie is short-lived simulation state, not an identity.
 
-The hosted home page (also at `/live`) runs a browser port of the MediaPipe
-gaze tracker on actual webcam frames. Start the camera, grant permission, look
-straight ahead for 50 calibrated frames, then try looking to one side. The page
-uses the pinned MediaPipe package from jsDelivr and does not upload or store
-frames. Session observations remain in browser memory, with optional JSON export
-after stopping. The synthetic dashboard is available separately at `/demo`. It does not implement the desktop pipeline's identity,
-liveness, object, audio, or reporting features. Use the local installation
-for those detectors.
+The hosted home page (also at `/live`) uses the visitor’s real camera or microphone. Select
+one module, make a custom selection, or use **Select all**. Agree to use the selected
+media, then choose **Start selected**. Face verification needs one reference photo of the
+consenting participant. Use **Stop session** and **Download JSON** for the combined report.
+
+| Browser module | What it measures |
+| --- | --- |
+| Eye gaze | MediaPipe iris/head tracking after 50 calibration frames. |
+| Object detection | MediaPipe EfficientDet-Lite0 (COCO); selected categories are flagged for review after sustained detections. |
+| Audio | Sustained sound above a calibrated microphone level, not speech detection or transcription. |
+| Face verification | One-to-one local face embedding comparison with the provided photo; matches, mismatches and uncertain samples must not be treated as authentication. |
+| Liveness | Interactive blink and head-turn challenge using real landmarks, not the desktop passive anti-spoof model. |
+
+The browser downloads pinned model assets but does not upload or record camera frames,
+audio, reference photos, or biometric templates. Reports distinguish completed checks,
+review observations, and checks with insufficient coverage. These signals are not proof
+of misconduct and this page is not a production exam security or identity system.
+The synthetic sample remains at `/demo`. The original desktop models are configured separately.
 
 ```bash
 python scripts/build_vercel.py .vercel-stage

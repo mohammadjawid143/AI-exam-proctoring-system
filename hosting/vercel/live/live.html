@@ -3,18 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI Exam Proctoring · Live Monitor</title>
+<title>AI Exam Proctoring · Live Workspace</title>
 <link rel="stylesheet" href="/static/live.css">
-<script defer src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js" integrity="sha384-nKiz5QrpRlMQLw5nrZcprT7N9vmmAcIgV8TuGuep4x91V4JIPsXa+D44Wxj0guoa" crossorigin="anonymous"></script>
 <script type="module" src="/static/live.mjs"></script>
 </head>
 <body>
 <main>
-<header class="mast"><a class="brand" href="/">AI EXAM PROCTORING</a><nav aria-label="Modes"><strong aria-current="page">Live monitor</strong><a href="/demo">Synthetic demo ↗</a></nav></header>
+<header class="mast"><a class="brand" href="/">AI EXAM PROCTORING</a><nav aria-label="Modes"><strong aria-current="page">Live workspace</strong><a href="/demo">Synthetic demo ↗</a></nav></header>
 <section class="hero" aria-labelledby="title">
-<p class="eyebrow">LIVE WORKSTATION · BROWSER INFERENCE</p>
-<h1 id="title">Webcam monitoring</h1>
-<p class="intro">Test gaze tracking on your own camera. The live monitor never switches to simulated input.</p>
+<p class="eyebrow">LIVE WORKSTATION · ON-DEVICE INFERENCE</p>
+<h1 id="title">Live exam monitoring</h1>
+<p class="intro">Run one module, select a combination, or run all five with a shared session report.</p>
+</section>
+<section class="panel setup" aria-labelledby="setup-title">
+<header class="panel-head"><div><h2 id="setup-title">Choose modules</h2><p class="note">For testing with your own devices, or with a participant who has agreed.</p></div><button id="all" type="button" class="secondary">Select all</button></header>
+<div id="choices" class="choices"></div>
+<div id="reference-row" class="reference" hidden><label for="reference">Face verification reference photo</label><input id="reference" type="file" accept="image/jpeg,image/png,image/webp"><p class="note">Choose one clear, front-facing photo of the consenting participant. It stays in this browser and is cleared after starting the session.</p></div>
+<label class="consent"><input type="checkbox" id="consent"> I agree to use the selected camera and/or microphone modules on this device.</label>
+<div class="controls">
+<button id="start" type="button" disabled>Start selected</button>
+<button id="stop" type="button" disabled>Stop session</button>
+<button id="reset" type="button" disabled>Recalibrate gaze</button>
+</div>
+<p class="note" id="setup-note" role="status"></p>
 </section>
 <div class="desk">
 <section class="panel camera-panel" aria-labelledby="preview-title">
@@ -22,33 +33,19 @@
 <div class="preview">
 <video id="camera" autoplay muted playsinline aria-label="Your live webcam"></video>
 <canvas id="overlay" aria-hidden="true"></canvas>
-<p id="placeholder">Start your camera to see your live feed.</p>
+<p id="placeholder">The preview appears when a video module starts.</p>
 </div>
-<div class="controls">
-<button id="start" type="button">Start camera</button>
-<button id="stop" type="button" disabled>Stop camera</button>
-<button id="reset" type="button" disabled>Recalibrate</button>
-</div>
+<p class="note">The camera, microphone and reference image are processed on this device. No media or biometric template is uploaded or included in the report.</p>
 </section>
-<aside class="stack">
-<section class="panel signals" aria-labelledby="signals-title">
-<h2 id="signals-title">Gaze tracking</h2>
-<p class="status" id="status" role="status">Camera off</p>
-<dl class="metrics"><div><dt>Frames analyzed</dt><dd id="frames">0</dd></div><div><dt>Eye openness</dt><dd id="details">—</dd></div></dl>
-<label class="meter" for="calibration">Calibration <span id="calibration-label">0 / 50</span></label>
-<progress id="calibration" max="50" value="0"></progress>
-<p class="note">Face the camera until calibration finishes, then look to the side.</p>
-</section>
-<section class="panel privacy" aria-labelledby="privacy-title">
-<h2 id="privacy-title">On-device processing</h2>
-<p>Video is not uploaded or recorded. The online monitor uses gaze tracking only. Object detection, identity, liveness and audio are not active on this page.</p>
-</section>
+<aside class="panel signals" aria-labelledby="signals-title">
+<h2 id="signals-title">Module results</h2>
+<div id="results" class="results"></div>
 </aside>
 <section class="panel log" aria-labelledby="log-title">
-<header class="panel-head"><div><h2 id="log-title">Session activity</h2><p class="note">Observations for human review, not findings of misconduct.</p></div>
+<header class="panel-head"><div><h2 id="log-title">Session report</h2><p class="note">Flags are observations for human review, not rulings about misconduct.</p></div>
 <button id="export" class="secondary" type="button" disabled>Download JSON</button></header>
+<p class="status" id="summary" role="status">No session yet.</p>
 <ol id="events" aria-label="Recent session events"></ol>
-<p id="empty" class="note">No live session yet.</p>
 </section>
 </div>
 </main>
