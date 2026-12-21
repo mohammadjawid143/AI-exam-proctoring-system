@@ -38,16 +38,12 @@ function engine(path,type){
       catch(e){pending.delete(id);frame?.close();reject(e);}
     });
   }
-  return {ready:ask("init"),close,sample:async(frame,now,beforeSend)=>{
+  return {ready:ask("init"),close,sample:async(frame,now)=>{
     const w=frame.videoWidth??frame.width,h=frame.videoHeight??frame.height;
     // Keep the native aspect ratio. YOLO pads to a square inside its worker.
     const factor=Math.min(1,640/Math.max(w,h));
     const snapshot=await createImageBitmap(frame,{resizeWidth:Math.max(1,Math.round(w*factor)),
       resizeHeight:Math.max(1,Math.round(h*factor)),resizeQuality:"medium"});
-    // If needed, copy the actual bitmap being analyzed before transferring it.
-    // Reading the <video> again later would show a different camera frame.
-    try{beforeSend?.(snapshot);}
-    catch(e){snapshot.close();throw e;}
     return ask(type,snapshot,now);
   }};
 }

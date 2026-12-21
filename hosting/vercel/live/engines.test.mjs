@@ -2,18 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {objectEngine} from "./engines.mjs";
 
-test("object preview reads the exact worker bitmap before ownership is transferred",async(t)=>{
-  const events=[];
-  const bitmap={width:320,height:240,close(){events.push("close");}};
+test("object detection transfers the current bitmap with its capture timestamp",async(t)=>{
+  const transfers=[];
+  const bitmap={width:320,height:240};
   const priorWorker=globalThis.Worker, priorBitmap=globalThis.createImageBitmap;
   t.after(()=>{globalThis.Worker=priorWorker;globalThis.createImageBitmap=priorBitmap;});
   globalThis.createImageBitmap=async()=>bitmap;
   globalThis.Worker=class{
-    postMessage({id,type,frame},transfer){
+    postMessage({id,type,frame,now},transfer){
       if(type==="detect"){
         assert.equal(frame,bitmap);
         assert.deepEqual(transfer,[bitmap]);
-        events.push("transfer");
+        transfers.push(now);
       }
       queueMicrotask(()=>this.onmessage({data:{id,value:type}}));
     }
@@ -23,9 +23,7 @@ test("object preview reads the exact worker bitmap before ownership is transferr
   try{
     await engine.ready;
     const video={videoWidth:320,videoHeight:240};
-    assert.equal(await engine.sample(video,10,captured=>{assert.equal(captured,bitmap);events.push("copy");}),"detect");
-    assert.deepEqual(events,["copy","transfer"]);
-    await assert.rejects(engine.sample(video,20,()=>{throw Error("copy failed");}),/copy failed/);
-    assert.deepEqual(events,["copy","transfer","close"]);
+    assert.equal(await engine.sample(video,10),"detect");
+    assert.deepEqual(transfers,[10]);
   }finally{engine.close();}
 });

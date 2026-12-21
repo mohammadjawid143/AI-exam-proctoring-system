@@ -4,6 +4,11 @@ export const labels = new Map([
 ]);
 export const prohibited = [...labels.values()].map(([label])=>label).filter(label=>label!=="person");
 export const SIZE = 640;
+export function objectAlertText(confirmed){
+  const names=[...new Set(confirmed)].filter(name=>prohibited.includes(name))
+    .map(name=>name==="cell phone"?"phone":name);
+  return names.length?"Detected: "+names.join(", "):"";
+}
 
 export function letterbox(width,height){
   const ratio = SIZE/Math.max(width,height);

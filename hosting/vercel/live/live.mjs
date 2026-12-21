@@ -1,4 +1,4 @@
-import {prohibited,faceHint} from "./vision.mjs";
+import {prohibited,faceHint,objectAlertText} from "./vision.mjs";
 import {Gaze,CALIBRATION} from "./gaze.mjs";
 import {names,methods,reportOutcome,moduleIndicator,calibrationHint,Streak,Sound,Challenge,faceMotion,faceDistance} from "./modules.mjs";
 import {MESH,loadMesh,objectEngine,identityEngine,referenceBitmap} from "./engines.mjs";
@@ -7,8 +7,7 @@ const el=id=>document.getElementById(id);
 const [video,overlay,start,stop,reset,source,placeholder,eventsList,saveReport,summary,setupNote,reference,consent,all] =
   ["camera","overlay","start","stop","reset","source","placeholder","events","export","summary","setup-note","reference","consent","all"].map(el);
 const canvas=overlay.getContext("2d");
-const objectFrame=el("object-frame"),objectImage=el("object-image"),objectLatency=el("object-latency");
-const objectCanvas=objectImage.getContext("2d");
+const webcamPreview=el("webcam-preview"),objectAlert=el("object-alert");
 const guide=el("gaze-guide"),guideText=el("guide-detail"),guideProgress=el("guide-progress"),guideCount=el("guide-count");
 const ids=Object.keys(names);
 const labels={center:"Centered",left:"Looking left",right:"Looking right",up:"Looking up",down:"Looking down",
@@ -87,7 +86,7 @@ function record(r,module,kind,observation){
 function unavailable(r,id,reason){
   if(run!==r || r.rows[id].state==="unavailable")return;
   status(r,id,"unavailable",reason);
-  if(id==="objects")clearObjectFrame(r);
+  if(id==="objects")setObjectAlert(r);
   record(r,id,"coverage",reason);
   if(id==="gaze")guide.hidden=true;
 }
@@ -118,7 +117,7 @@ function stopRun(reason="Session ended"){
   report.result=reportOutcome(Object.values(r.rows),report.events,r.reviewCount);
   summary.textContent=report.result.label+" · "+report.result.measured+" / "+report.result.selected+" modules completed · "+report.result.review+" flagged for review";
   run=null;
-  cancelFrame(r);release(r.camera);closeAudio(r);clearObjectFrame(r);
+  cancelFrame(r);release(r.camera);closeAudio(r);setObjectAlert(r);
   if(r.mesh){const mesh=r.mesh;Promise.resolve(r.meshJob).catch(()=>{}).then(()=>mesh.close()).catch(()=>{});}
   r.objectWorker?.close();r.identity?.close();
   if(r.referenceDescriptor)r.referenceDescriptor.fill(0);
@@ -238,33 +237,15 @@ async function initIdentity(r,file){
     unavailable(r,"identity",detail);
   }finally{if(photo){photo.width=0;photo.height=0;}}
 }
-function clearObjectFrame(r){
-  objectFrame.hidden=true;objectImage.width=0;objectImage.height=0;objectLatency.textContent="";
-  if(r.objectSample){r.objectSample.width=0;r.objectSample.height=0;}
-}
-function showObjectFrame(sample,det,latency,reviews){
-  const {width:w,height:h}=sample;
-  if(!w || !h)return;
-  if(objectImage.width!==w)objectImage.width=w;
-  if(objectImage.height!==h)objectImage.height=h;
-  objectCanvas.drawImage(sample,0,0);
-  objectCanvas.lineWidth=Math.max(2,w/260);
-  objectCanvas.font="bold 15px sans-serif";
-  for(const {box,label,score} of det){
-    if(label==="person")continue;
-    const color=reviews.has(label)?"#ff788b":"#ffd186";
-    objectCanvas.strokeStyle=color;
-    objectCanvas.strokeRect(box.x*w,box.y*h,box.w*w,box.h*h);
-    // The matched image is mirrored, just like the live webcam.
-    objectCanvas.save();objectCanvas.translate(w,0);objectCanvas.scale(-1,1);
-    const text=label+" "+Math.round(100*score)+"%",tw=objectCanvas.measureText(text).width+8;
-    const x=Math.max(0,Math.min(w-tw,w*(1-box.x-box.w))),y=Math.max(0,box.y*h-22);
-    objectCanvas.fillStyle="#091721";objectCanvas.fillRect(x,y,tw,21);
-    objectCanvas.fillStyle=color;objectCanvas.fillText(text,x+4,y+16);
-    objectCanvas.restore();
+// A preview-wide alert, not a location drawn on a newer camera frame.
+function setObjectAlert(r,text=""){
+  clearTimeout(r.objectAlertTimer);
+  if(objectAlert.textContent!==text)objectAlert.textContent=text;
+  if(text)webcamPreview.dataset.objectAlert="true";
+  else delete webcamPreview.dataset.objectAlert;
+  if(text){
+    r.objectAlertTimer=setTimeout(()=>{if(run===r)setObjectAlert(r);},1800);
   }
-  objectLatency.textContent=Math.round(latency)+" ms to analyze";
-  objectFrame.hidden=false;
 }
 const objectFlags=new Set(prohibited);
 async function analyzeObjects(r,now){
@@ -272,20 +253,13 @@ async function analyzeObjects(r,now){
   // Do not queue more camera frames while the worker analyzes the current one.
   if(!r.objects || r.objectsBusy || now-(r.objectAt??-Infinity)<150 || r.rows.objects.state==="unavailable")return;
   r.objectAt=now;r.objectsBusy=true;
-  const sample=r.objectSample??=document.createElement("canvas");
   try{
-    const det=await cutoff(r.objects.sample(video,now,bitmap=>{
-      if(run!==r || !r.camera?.active)return;
-      if(sample.width!==bitmap.width)sample.width=bitmap.width;
-      if(sample.height!==bitmap.height)sample.height=bitmap.height;
-      sample.getContext("2d").drawImage(bitmap,0,0);
-    }),25000,"Object sample timed out.");
+    const det=await cutoff(r.objects.sample(video,now),25000,"Object sample timed out.");
     if(run!==r || r.rows.objects.state==="unavailable" || !r.camera?.active)return;
     const latency=performance.now()-now;
     if(latency>2000){
-      // A late result can be inspected on its own frame, but it is not
-      // current evidence and won't update the report or show a red box.
-      showObjectFrame(sample,det,latency,new Set());
+      // An old result is not a current observation.
+      setObjectAlert(r);
       status(r,"objects","waiting","Analysis is behind the live camera");return;
     }
     const flags=[...new Set(det.map(x=>x.label).filter(x=>objectFlags.has(x)))].sort();
@@ -293,13 +267,13 @@ async function analyzeObjects(r,now){
       if(r.objectStreaks[label].update(flags.includes(label)?label:null,now,450,2000))record(r,"objects","review","Model detected "+label+" in consecutive samples");
     }
     const reviews=new Set(flags.filter(label=>r.objectStreaks[label].fired));
-    showObjectFrame(sample,det,latency,reviews);
+    setObjectAlert(r,document.hidden?"":objectAlertText(reviews));
     const found=[...new Set(det.map(x=>x.label))].slice(0,6);
     status(r,"objects","active",found.length?found.join(", "):"No supported objects detected in this sample",
       {sample:true,observed:true,attention:reviews.size?"review":null,
         metrics:{last_detections:det.map(({label,score})=>({label,confidence:+score.toFixed(3)}))}});
   }catch(e){if(run===r){console.warn("Object inference:",e.message);r.objectWorker?.close();unavailable(r,"objects","Object inference stopped. Try a new session.");}}
-  finally{sample.width=0;sample.height=0;r.objectsBusy=false;}
+  finally{r.objectsBusy=false;}
 }
 async function analyzeIdentity(r,now){
   if(!r.compare || r.identityBusy || now-(r.identityAt??-10000)<600 || r.rows.identity.state==="unavailable")return;
@@ -360,6 +334,7 @@ function frame(r,mediaTime){
   if(run!==r || !r.camera?.active)return;
   if(document.hidden || video.paused || video.readyState<2){
     canvas.clearRect(0,0,overlay.width,overlay.height);
+    if(objectAlert.textContent)setObjectAlert(r);
   }else if(mediaTime!==r.lastTime){
     r.lastTime=mediaTime;
     const now=performance.now();
@@ -392,7 +367,7 @@ async function cameraRun(r,file){
       if(run!==r)return;
       group.forEach(id=>{if(r.rows[id].state!=="passed")unavailable(r,id,"Camera disconnected.");});
       source.textContent="Camera disconnected";placeholder.hidden=false;guide.hidden=true;video.srcObject=null;
-      cancelFrame(r);clearObjectFrame(r);
+      cancelFrame(r);setObjectAlert(r);
       canvas.clearRect(0,0,overlay.width,overlay.height);
     },{once:true});
     video.srcObject=stream;await cutoff(video.play(),15000,"Camera preview did not start.");

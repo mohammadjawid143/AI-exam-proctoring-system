@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {faceHint,parseYolo,letterbox,prohibited,rgbTensor,SIZE} from "./vision.mjs";
+import {faceHint,parseYolo,letterbox,prohibited,rgbTensor,SIZE,objectAlertText} from "./vision.mjs";
 
 test("wide and portrait YOLO coordinates follow a resized video",()=>{
   const wide=letterbox(1280,720), portrait=letterbox(720,1280);
@@ -31,4 +31,10 @@ test("positioning checks both size and centering before comparison",()=>{
   assert.match(faceHint({x:.4,y:.4,w:.1,h:.1}),/closer/);
   assert.match(faceHint({x:.02,y:.2,w:.27,h:.5}),/center/);
   assert.equal(faceHint({x:.34,y:.2,w:.32,h:.5}),null);
+});
+
+test("webcam alert names only confirmed supported objects and lists each once",()=>{
+  assert.equal(objectAlertText([]),"");
+  assert.equal(objectAlertText(["person"]),"");
+  assert.equal(objectAlertText(["cell phone","person","book","cell phone"]),"Detected: phone, book");
 });

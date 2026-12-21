@@ -30,21 +30,16 @@
 <div class="desk">
 <section class="panel camera-panel" aria-labelledby="preview-title">
 <header class="panel-head"><h2 id="preview-title">Camera preview</h2><span class="badge" id="source">Camera off</span></header>
-<div class="camera-views">
-<div class="preview">
+<div class="preview" id="webcam-preview">
 <video id="camera" autoplay muted playsinline aria-label="Your live webcam"></video>
 <canvas id="overlay" aria-hidden="true"></canvas>
+<p id="object-alert" class="object-alert" role="status" aria-atomic="true"></p>
 <div id="gaze-guide" class="gaze-guide" hidden>
 <div class="gaze-frame" aria-hidden="true"></div>
 <div class="gaze-instructions"><strong>Look straight at the center</strong><span id="guide-detail">Center your face and keep your eyes open.</span>
 <progress id="guide-progress" max="50" value="0" aria-label="Gaze calibration"></progress><span id="guide-count">0 / 50</span></div>
 </div>
 <p id="placeholder">The preview appears when a video module starts.</p>
-</div>
-<figure id="object-frame" hidden>
-<div class="preview"><canvas id="object-image" role="img" aria-label="Latest camera frame analyzed for objects"></canvas></div>
-<figcaption>Analyzed frame · <span id="object-latency"></span></figcaption>
-</figure>
 </div>
 <p class="note">The camera, microphone and reference image are processed on this device. No media or biometric template is uploaded or included in the report.</p>
 </section>
